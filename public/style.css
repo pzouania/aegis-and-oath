@@ -16,7 +16,7 @@ body {
 
 .carte {
   width: 100%;
-  max-width: 420px;
+  max-width: 480px;
   padding: 40px 32px;
   text-align: center;
   background: rgba(10, 22, 48, 0.75);
@@ -76,6 +76,83 @@ body {
   font-size: 18px;
 }
 .profil img { border-radius: 50%; border: 2px solid #F2D27E; }
+
+/* Formulaire « Mon personnage » */
+.formulaire {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 20px;
+  text-align: left;
+  border: 1px solid rgba(180, 204, 235, 0.2);
+  border-radius: 12px;
+  background: rgba(5, 12, 26, 0.5);
+}
+
+.sous-titre {
+  margin: 0 0 8px;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 20px;
+  text-align: center;
+  color: #F2D27E;
+}
+
+.formulaire label {
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #B4CCEB;
+}
+
+.formulaire input,
+.formulaire select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid rgba(180, 204, 235, 0.35);
+  border-radius: 8px;
+  background: #0A1630;
+  color: #DCE6F5;
+  font: 400 16px 'Inter', system-ui, sans-serif;
+}
+
+.formulaire input:focus,
+.formulaire select:focus {
+  outline: 2px solid #4FA3FF;
+  outline-offset: 1px;
+}
+
+.ligne {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 420px) {
+  .ligne { grid-template-columns: 1fr; }
+}
+
+.btn-or {
+  margin-top: 14px;
+  background: linear-gradient(180deg, #F6D98A, #C99A3B);
+  color: #0A1630;
+}
+.btn-or:hover { background: linear-gradient(180deg, #FFE7A8, #D8AA4A); }
+.btn-or:disabled { opacity: 0.6; cursor: wait; }
+
+.succes {
+  margin: 8px 0 0;
+  text-align: center;
+  color: #7FE0A8;
+}
+
+.maj {
+  margin: 4px 0 0;
+  text-align: center;
+  font-size: 13px;
+  color: #8FA6C6;
+}
 
 .erreur {
   margin: 20px 0 0;

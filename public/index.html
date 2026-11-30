@@ -24,6 +24,32 @@
         <img id="avatar" alt="" width="56" height="56" hidden>
         <p>Bienvenue, <strong id="pseudo"></strong></p>
       </div>
+
+      <form id="form-perso" class="formulaire" novalidate>
+        <h2 class="sous-titre">Mon personnage</h2>
+
+        <label for="pseudo-jeu">Pseudo en jeu</label>
+        <input id="pseudo-jeu" type="text" minlength="2" maxlength="32" autocomplete="off" required>
+
+        <div class="ligne">
+          <div>
+            <label for="arme-1">Arme 1</label>
+            <select id="arme-1" required></select>
+          </div>
+          <div>
+            <label for="arme-2">Arme 2</label>
+            <select id="arme-2" required></select>
+          </div>
+        </div>
+
+        <label for="cp">Combat Power (CP)</label>
+        <input id="cp" type="number" min="0" max="100000" step="1" inputmode="numeric" required>
+
+        <button id="btn-enregistrer" class="btn btn-or" type="submit">Enregistrer</button>
+        <p id="succes" class="succes" role="status" hidden>Personnage enregistré.</p>
+        <p id="maj" class="maj" hidden></p>
+      </form>
+
       <button id="btn-deconnexion" class="btn btn-secondaire" type="button">Se déconnecter</button>
     </section>
 
