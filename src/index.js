@@ -39,6 +39,19 @@ const COMMANDES = [
     ]
   },
   {
+    name: 'perso',
+    description: 'Modifie ton personnage (seulement ce que tu indiques)',
+    type: 1,
+    contexts: [0],
+    options: [
+      { type: 3, name: 'pseudo', description: 'Nouveau pseudo en jeu', required: false, min_length: 2, max_length: 32 },
+      { type: 3, name: 'arme1', description: 'Nouvelle première arme', required: false, choices: CHOIX_ARMES },
+      { type: 3, name: 'arme2', description: 'Nouvelle deuxième arme', required: false, choices: CHOIX_ARMES },
+      { type: 3, name: 'classe', description: 'Nouvelle classe (Tank obligatoire avec Épée et bouclier)', required: false, choices: CHOIX_CLASSES },
+      { type: 4, name: 'cp', description: 'Nouveau CP', required: false, min_value: 0, max_value: 100000 }
+    ]
+  },
+  {
     name: 'profil',
     description: "Affiche ton personnage (ou celui d'un membre)",
     type: 1,
@@ -135,6 +148,7 @@ async function gererInteraction(request, env) {
       const nom = interaction.data.name;
       if (nom === 'inscription') return json(await commandeInscription(interaction, env));
       if (nom === 'profil') return json(await commandeProfil(interaction, env));
+      if (nom === 'perso') return json(await commandePerso(interaction, env));
       if (nom === 'cp') return json(await commandeCp(interaction, env));
       if (nom === 'guilde') return json(await commandeGuilde(interaction, env));
       if (nom === 'roster') return json(await commandeRoster(interaction, env));
@@ -146,6 +160,65 @@ async function gererInteraction(request, env) {
   }
 
   return new Response('Type non géré', { status: 400 });
+}
+
+// /perso [pseudo] [arme1] [arme2] [classe] [cp] : ne change que ce qui est indiqué
+async function commandePerso(interaction, env) {
+  const options = interaction.data.options ?? [];
+  if (!options.length) {
+    return reponse('Indique au moins une chose à modifier : `pseudo`, `arme1`, `arme2`, `classe` ou `cp`.', true);
+  }
+
+  const profil = await trouverProfil(env, idAuteur(interaction));
+  if (!profil?.personnage) {
+    return reponse("Tu n'as pas encore de personnage : utilise d'abord `/inscription`.", true);
+  }
+
+  const actuel = profil.personnage;
+  const pseudo = (option(interaction, 'pseudo') ?? actuel.pseudo_jeu).trim();
+  const arme1 = option(interaction, 'arme1') ?? actuel.arme_1;
+  const arme2 = option(interaction, 'arme2') ?? actuel.arme_2;
+  const cp = option(interaction, 'cp') ?? actuel.cp;
+  const classeDemandee = option(interaction, 'classe') ?? actuel.classe;
+  const forcee = arme1 === EPEE_BOUCLIER || arme2 === EPEE_BOUCLIER;
+  const classe = forcee ? 'Tank' : classeDemandee;
+
+  if (pseudo.length < 2 || pseudo.length > 32) {
+    return reponse('Le pseudo doit faire entre 2 et 32 caractères.', true);
+  }
+  if (!ARMES.includes(arme1) || !ARMES.includes(arme2)) {
+    return reponse('Choisis tes armes dans la liste proposée.', true);
+  }
+  if (arme1 === arme2) {
+    return reponse(`Tes deux armes doivent être différentes (tu as déjà ${arme1}).`, true);
+  }
+  if (!CLASSES.includes(classe)) {
+    return reponse('Choisis ta classe : Tank, DPS ou Heal.', true);
+  }
+  if (!Number.isInteger(cp) || cp < 0 || cp > 100000) {
+    return reponse('Le CP doit être un nombre entier entre 0 et 100 000.', true);
+  }
+
+  await supabase(env, `personnages?user_id=eq.${profil.id}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ pseudo_jeu: pseudo, arme_1: arme1, arme_2: arme2, classe, cp })
+  });
+
+  // Résumé de ce qui a changé
+  const changements = [];
+  if (pseudo !== actuel.pseudo_jeu) changements.push(`Pseudo : ${actuel.pseudo_jeu} → **${pseudo}**`);
+  if (arme1 !== actuel.arme_1 || arme2 !== actuel.arme_2) changements.push(`Armes : **${arme1} + ${arme2}**`);
+  if (classe !== actuel.classe) changements.push(`Classe : ${ICONES_CLASSES[classe]} **${classe}**`);
+  if (cp !== actuel.cp) changements.push(`CP : ${formaterNombre(actuel.cp)} → **${formaterNombre(cp)}**`);
+
+  let texte = changements.length
+    ? `✏️ Personnage mis à jour :\n• ${changements.join('\n• ')}`
+    : "Rien n'a changé : ces valeurs étaient déjà les tiennes.";
+  if (forcee && option(interaction, 'classe') && option(interaction, 'classe') !== 'Tank') {
+    texte += '\n_Avec Épée et bouclier, ta classe reste Tank._';
+  }
+  return reponse(texte, true);
 }
 
 // /profil [membre]
