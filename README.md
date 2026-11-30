@@ -23,7 +23,7 @@ aegis-and-oath/
 
 ## Feuille de route
 
-- [ ] v0.1 : connexion Discord, page « Mon personnage »
+- [V] v0.1 : connexion Discord, page « Mon personnage »
 - [ ] v0.2 : bot Discord avec /profil et /cp
 - [ ] v0.3 : roster de la guilde
 - [ ] v0.4 : événements et inscriptions
