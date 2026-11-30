@@ -83,18 +83,6 @@ aegis-and-oath/
 
 ## Configuration
 
-### Secrets Cloudflare (Settings → Variables and secrets, type **Secret**)
-
-| Nom | Contenu |
-|---|---|
-| `DISCORD_APP_ID` | Application ID du portail Discord |
-| `DISCORD_PUBLIC_KEY` | Clé publique du portail Discord |
-| `DISCORD_BOT_TOKEN` | Token du bot |
-| `SUPABASE_SECRET_KEY` | Clé secrète Supabase (`sb_secret_…`) |
-| `ADMIN_KEY` | Mot de passe des routes d'administration (lettres et chiffres) |
-
-⚠️ Ces valeurs ne doivent **jamais** apparaître dans le dépôt. Seule la clé publique Supabase (`sb_publishable_…`) est dans `public/config.js`.
-
 ### Portail Discord
 - **Interactions Endpoint URL** : `https://aegis-and-oath.pzouania.workers.dev/interactions`
 - **OAuth2 → Redirects** : la Callback URL Supabase (`https://…supabase.co/auth/v1/callback`)
