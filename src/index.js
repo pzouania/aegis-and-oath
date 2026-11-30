@@ -50,6 +50,15 @@ const COMMANDES = [
     ]
   },
   {
+    name: 'roster',
+    description: 'Affiche le classement de la guilde par CP',
+    type: 1,
+    contexts: [0],
+    options: [
+      { type: 3, name: 'arme', description: 'Filtrer par arme', required: false, choices: CHOIX_ARMES }
+    ]
+  },
+  {
     name: 'guilde',
     description: 'Gérer la guilde du serveur',
     type: 1,
@@ -69,6 +78,14 @@ const COMMANDES = [
       {
         type: 1, name: 'exclure', description: 'Exclut un membre de la guilde (chef, officiers, admins)',
         options: [{ type: 6, name: 'membre', description: 'Le membre à exclure', required: true }]
+      },
+      {
+        type: 1, name: 'promouvoir', description: 'Nomme un membre officier (chef)',
+        options: [{ type: 6, name: 'membre', description: 'Le membre à promouvoir', required: true }]
+      },
+      {
+        type: 1, name: 'retrograder', description: 'Repasse un officier simple membre (chef)',
+        options: [{ type: 6, name: 'membre', description: "L'officier à rétrograder", required: true }]
       },
       { type: 1, name: 'quitter', description: 'Quitte ta guilde' },
       { type: 1, name: 'info', description: 'Affiche les infos de la guilde du serveur' }
@@ -113,6 +130,7 @@ async function gererInteraction(request, env) {
       if (nom === 'profil') return json(await commandeProfil(interaction, env));
       if (nom === 'cp') return json(await commandeCp(interaction, env));
       if (nom === 'guilde') return json(await commandeGuilde(interaction, env));
+      if (nom === 'roster') return json(await commandeRoster(interaction, env));
       return json(reponse('Commande inconnue.', true));
     } catch (erreur) {
       console.error(erreur);
@@ -287,6 +305,9 @@ async function commandeGuilde(interaction, env) {
   if (sous?.name === 'ajouter' || sous?.name === 'exclure') {
     return gererMembre(interaction, env, sous, guilde, profil);
   }
+  if (sous?.name === 'promouvoir' || sous?.name === 'retrograder') {
+    return changerRole(interaction, env, sous, guilde, profil);
+  }
 
   if (!profil?.personnage) {
     return reponse("Inscris-toi d'abord avec `/inscription`.", true);
@@ -413,6 +434,98 @@ async function gererMembre(interaction, env, sous, guilde, profil) {
     type: 4,
     data: {
       content: `🚪 **${nomCible}** a été exclu de **${guilde.nom}** par ${auteur}.`,
+      allowed_mentions: { parse: [] }
+    }
+  };
+}
+
+// /guilde promouvoir membre | /guilde retrograder membre
+async function changerRole(interaction, env, sous, guilde, profil) {
+  if (!guilde) return reponse("Ce serveur n'a pas encore de guilde.", true);
+
+  // Seuls le chef et les administrateurs du serveur peuvent nommer des officiers
+  const estChef = profil?.membre?.guilde_id === guilde.id && profil.membre.role === 'chef';
+  const permissions = BigInt(interaction.member?.permissions ?? '0');
+  const adminServeur = (permissions & (PERM_ADMIN | PERM_GERER_SERVEUR)) !== 0n;
+  if (!estChef && !adminServeur) {
+    return reponse('Seuls le chef et les administrateurs du serveur peuvent nommer ou retirer des officiers.', true);
+  }
+
+  const cibleId = sous.options?.find((o) => o.name === 'membre')?.value;
+  const cible = await trouverProfil(env, cibleId);
+  if (!cible || cible.membre?.guilde_id !== guilde.id) {
+    return reponse(`<@${cibleId}> ne fait pas partie de **${guilde.nom}**.`, true);
+  }
+  const nomCible = cible.personnage?.pseudo_jeu ?? cible.pseudo_discord ?? 'Ce membre';
+
+  if (cible.membre.role === 'chef') {
+    return reponse('Le rôle du chef ne peut pas être modifié.', true);
+  }
+
+  const promotion = sous.name === 'promouvoir';
+  const nouveauRole = promotion ? 'officier' : 'membre';
+  if (cible.membre.role === nouveauRole) {
+    return reponse(`**${nomCible}** est déjà ${promotion ? 'officier' : 'simple membre'}.`, true);
+  }
+
+  await supabase(env, `membres?profil_id=eq.${cible.id}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ role: nouveauRole })
+  });
+
+  return {
+    type: 4,
+    data: {
+      content: promotion
+        ? `🎖️ **${nomCible}** est maintenant **officier** de **${guilde.nom}** !`
+        : `**${nomCible}** redevient membre de **${guilde.nom}**.`,
+      allowed_mentions: { parse: [] }
+    }
+  };
+}
+
+// /roster [arme] : top 15 de la guilde du serveur par CP
+async function commandeRoster(interaction, env) {
+  const guilde = await trouverGuildeServeur(env, interaction.guild_id);
+  if (!guilde) return reponse("Ce serveur n'a pas encore de guilde. Un administrateur peut la créer avec `/guilde creer`.", true);
+
+  const arme = option(interaction, 'arme');
+  const membres = await supabase(
+    env,
+    `membres?guilde_id=eq.${guilde.id}&select=role,profiles(pseudo_discord,personnages(pseudo_jeu,arme_1,arme_2,cp))`
+  );
+
+  const liste = membres
+    .map((m) => ({ role: m.role, perso: premier(premier(m.profiles)?.personnages) }))
+    .filter((m) => m.perso)
+    .filter((m) => !arme || m.perso.arme_1 === arme || m.perso.arme_2 === arme)
+    .sort((a, b) => b.perso.cp - a.perso.cp);
+
+  if (!liste.length) {
+    return reponse(arme ? `Aucun membre de **${guilde.nom}** ne joue ${arme}.` : `**${guilde.nom}** n'a encore aucun membre.`, true);
+  }
+
+  const MEDAILLES = ['🥇', '🥈', '🥉'];
+  const ICONES = { chef: ' 👑', officier: ' 🎖️', membre: '' };
+  const lignes = liste.slice(0, 15).map((m, i) => {
+    const rang = MEDAILLES[i] ?? `**${i + 1}.**`;
+    const armes = [m.perso.arme_1, m.perso.arme_2].filter(Boolean).join(' + ');
+    return `${rang} **${m.perso.pseudo_jeu}**${ICONES[m.role] ?? ''} — ${formaterNombre(m.perso.cp)} CP · ${armes}`;
+  });
+
+  const moyenne = Math.round(liste.reduce((t, m) => t + m.perso.cp, 0) / liste.length);
+  const suite = liste.length > 15 ? `\n… et ${liste.length - 15} autres. Roster complet sur ${SITE}` : '';
+
+  return {
+    type: 4,
+    data: {
+      embeds: [{
+        title: `🏰 ${guilde.nom} — Roster${arme ? ` (${arme})` : ''}`,
+        description: lignes.join('\n') + suite,
+        color: COULEUR_OR,
+        footer: { text: `${liste.length} membre(s) · CP moyen ${formaterNombre(moyenne)} · Aegis and Oath` }
+      }],
       allowed_mentions: { parse: [] }
     }
   };
