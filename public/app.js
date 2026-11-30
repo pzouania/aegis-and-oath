@@ -11,9 +11,10 @@ const ARMES = [
   'Arbalète',
   'Arc long',
   'Bâton',
-  'Baguette et tome',
+  'Baguette',
   'Lance',
-  'Orbe'
+  'Orbe',
+  'Gantelet'
 ];
 
 const vueConnexion = document.getElementById('vue-connexion');
@@ -28,7 +29,8 @@ const btnEnregistrer = document.getElementById('btn-enregistrer');
 const zoneSucces = document.getElementById('succes');
 const zoneMaj = document.getElementById('maj');
 
-let utilisateurId = null;
+let utilisateurId = null; // identifiant du compte du site
+let profilId = null;       // identifiant du profil (lié à Discord)
 
 remplirArmes();
 
@@ -54,6 +56,7 @@ supabase.auth.onAuthStateChange((_event, session) => {
 async function afficher(session) {
   if (!session) {
     utilisateurId = null;
+    profilId = null;
     formulaire.reset();
     zoneMaj.hidden = true;
     zoneSucces.hidden = true;
@@ -70,8 +73,8 @@ async function afficher(session) {
 
   const { data: profil, error } = await supabase
     .from('profiles')
-    .select('pseudo_discord, avatar_url')
-    .eq('id', utilisateurId)
+    .select('id, pseudo_discord, avatar_url')
+    .eq('auth_id', utilisateurId)
     .single();
 
   if (error) {
@@ -79,6 +82,7 @@ async function afficher(session) {
     return;
   }
 
+  profilId = profil.id;
   document.getElementById('pseudo').textContent = profil.pseudo_discord ?? 'Aventurier';
   const avatar = document.getElementById('avatar');
   if (profil.avatar_url) {
@@ -97,7 +101,7 @@ async function chargerPersonnage() {
   const { data, error } = await supabase
     .from('personnages')
     .select('pseudo_jeu, arme_1, arme_2, cp, updated_at')
-    .eq('user_id', utilisateurId)
+    .eq('user_id', profilId)
     .maybeSingle();
 
   if (error) {
@@ -143,7 +147,7 @@ formulaire.addEventListener('submit', async (event) => {
   const { data, error } = await supabase
     .from('personnages')
     .upsert(
-      { user_id: utilisateurId, pseudo_jeu: pseudoJeu, arme_1: arme1, arme_2: arme2, cp },
+      { user_id: profilId, pseudo_jeu: pseudoJeu, arme_1: arme1, arme_2: arme2, cp },
       { onConflict: 'user_id' }
     )
     .select('updated_at')
