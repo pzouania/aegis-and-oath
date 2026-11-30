@@ -174,6 +174,14 @@ export default {
     if (url.pathname === '/admin/enregistrer-commandes') {
       return enregistrerCommandes(url, env);
     }
+    if (url.pathname === '/api/inscription' && request.method === 'POST') {
+      try {
+        return await apiInscription(request, env);
+      } catch (erreur) {
+        console.error(erreur);
+        return json({ erreur: 'Erreur du serveur, réessaie.' }, 500);
+      }
+    }
     if (url.pathname === '/admin/installer-emojis') {
       return installerEmojis(request, url, env);
     }
@@ -810,7 +818,7 @@ async function commandeEvent(interaction, env) {
     await rafraichirMessage(env, evenement.id);
     return reponse(
       statut === 'banc'
-        ? `**${nomCible}** est ajouté sur le **banc** (les ${role} sont complets).`
+        ? `**${nomCible}** est ajouté sur le **bench** (les ${role} sont complets).`
         : `**${nomCible}** est inscrit en **${role}** à **${evenement.titre}**.`,
       true
     );
@@ -892,17 +900,27 @@ async function clicBouton(interaction, env) {
   const [prefixe, evenementId, action] = (interaction.data.custom_id ?? '').split(':');
   if (prefixe !== 'ev') return reponse('Bouton inconnu.', true);
 
-  const evenement = await trouverEvenement(env, evenementId);
-  if (!evenement) return reponse('Cet événement n\'existe plus.', true);
-  if (evenement.annule) return reponse('Cet événement est annulé.', true);
-  if (evenement.ferme) return reponse('🔒 Les inscriptions sont fermées.', true);
-  if (new Date(evenement.debut).getTime() < Date.now()) return reponse('Cet événement a déjà commencé.', true);
-
   const profil = await trouverProfil(env, idAuteur(interaction));
-  if (!profil?.personnage) return reponse("Inscris-toi d'abord avec `/inscription`.", true);
-  if (profil.membre?.guilde_id !== evenement.guilde_id) {
-    return reponse("Tu ne fais pas partie de cette guilde. Rejoins-la avec `/guilde rejoindre`.", true);
-  }
+  const resultat = await traiterInscription(env, evenementId, profil, action, {
+    pasInscrit: "Inscris-toi d'abord avec `/inscription`.",
+    pasMembre: 'Tu ne fais pas partie de cette guilde. Rejoins-la avec `/guilde rejoindre`.'
+  });
+  if (resultat.erreur) return reponse(resultat.erreur, true);
+
+  // Type 7 : met à jour le message de l'annonce
+  return { type: 7, data: await contenuMessage(env, evenementId) };
+}
+
+// Logique commune aux boutons Discord et au site : renvoie { erreur } ou { ok: true }
+async function traiterInscription(env, evenementId, profil, action, messages) {
+  const evenement = await trouverEvenement(env, evenementId);
+  if (!evenement) return { erreur: "Cet événement n'existe plus." };
+  if (evenement.annule) return { erreur: 'Cet événement est annulé.' };
+  if (evenement.ferme) return { erreur: '🔒 Les inscriptions sont fermées.' };
+  if (new Date(evenement.debut).getTime() < Date.now()) return { erreur: 'Cet événement a déjà commencé.' };
+
+  if (!profil?.personnage) return { erreur: messages.pasInscrit };
+  if (profil.membre?.guilde_id !== evenement.guilde_id) return { erreur: messages.pasMembre };
 
   const actuelle = (await supabase(
     env,
@@ -912,25 +930,56 @@ async function clicBouton(interaction, env) {
   const roleBouton = { tank: 'Tank', heal: 'Heal', dps: 'DPS' }[action];
   if (roleBouton) {
     // Re-cliquer sur le même rôle = se désinscrire
-    if (actuelle && (actuelle.statut === 'present' || actuelle.statut === 'banc') && actuelle.role === roleBouton) {
+    if (actuelle?.statut === 'present' && actuelle.role === roleBouton) {
       await supprimerInscription(env, evenement.id, profil.id);
     } else {
       await placer(env, evenement, profil.id, roleBouton);
     }
-  } else if (['retard', 'peut_etre', 'absent'].includes(action)) {
+  } else if (['retard', 'banc', 'peut_etre', 'absent'].includes(action)) {
     if (actuelle?.statut === action) {
       await supprimerInscription(env, evenement.id, profil.id);
     } else {
-      // En retard / peut-être : on garde le rôle choisi, sinon la classe du joueur
+      // En retard / bench / peut-être : on garde le rôle choisi, sinon la classe du joueur
       const role = action === 'absent' ? null : (actuelle?.role ?? profil.personnage.classe ?? null);
       await enregistrerInscription(env, evenement.id, profil.id, action, role);
     }
   } else {
-    return reponse('Bouton inconnu.', true);
+    return { erreur: 'Action inconnue.' };
+  }
+  return { ok: true };
+}
+
+// POST /api/inscription depuis le site : { evenement_id, action }
+// Le joueur est identifié par son jeton de connexion Supabase.
+async function apiInscription(request, env) {
+  const jeton = (request.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
+  if (!jeton) return json({ erreur: 'Non connecté.' }, 401);
+
+  // Vérifie le jeton auprès de Supabase
+  const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+    headers: { apikey: env.SUPABASE_SECRET_KEY, Authorization: `Bearer ${jeton}` }
+  });
+  if (!r.ok) return json({ erreur: 'Session expirée, reconnecte-toi.' }, 401);
+  const utilisateur = await r.json();
+
+  let corps;
+  try {
+    corps = await request.json();
+  } catch {
+    return json({ erreur: 'Requête invalide.' }, 400);
   }
 
-  // Type 7 : met à jour le message de l'annonce
-  return { type: 7, data: await contenuMessage(env, evenement.id) };
+  const lignes = await supabase(env, `profiles?auth_id=eq.${utilisateur.id}&select=discord_id`);
+  const profil = lignes[0] ? await trouverProfil(env, lignes[0].discord_id) : null;
+
+  const resultat = await traiterInscription(env, corps.evenement_id, profil, corps.action, {
+    pasInscrit: "Crée d'abord ton personnage.",
+    pasMembre: 'Tu ne fais pas partie de cette guilde.'
+  });
+  if (resultat.erreur) return json({ erreur: resultat.erreur }, 400);
+
+  await rafraichirMessage(env, corps.evenement_id); // met à jour l'annonce Discord
+  return json({ ok: true });
 }
 
 // Place un joueur en "present" pour un rôle, ou sur le banc si le rôle est complet
@@ -1014,14 +1063,14 @@ async function contenuMessage(env, evenementId) {
     const cleCombo = (i) => [i.arme1, i.arme2].sort().join('+');
     const sousSeuil = (i) => (e.cp_min && i.cp < e.cp_min ? ' ⚠️' : '');
     const ligne = (i, gras = true) =>
-      `${combo(i)} \`${i.numero}\` ${gras ? `**${i.nom}**` : i.nom}${i.statut === 'retard' ? ' ⏰' : ''}${sousSeuil(i)}`.trim();
+      `${combo(i)} \`${i.numero}\` ${gras ? `**${i.nom}**` : i.nom}${sousSeuil(i)}`.trim();
 
     const sections = [];
 
     // Une section par rôle, membres regroupés par combo d'armes puis par numéro
     for (const role of ['Tank', 'DPS', 'Heal']) {
       const groupe = presents
-        .filter((i) => i.role === role)
+        .filter((i) => i.role === role && i.statut === 'present')
         .sort((a, b) => cleCombo(a).localeCompare(cleCombo(b)) || a.numero - b.numero);
       const limite = { Tank: e.limite_tank, Heal: e.limite_heal, DPS: e.limite_dps }[role];
       const compteur = limite !== null && limite !== undefined ? `${groupe.length}/${limite}` : `${groupe.length}`;
@@ -1029,11 +1078,15 @@ async function contenuMessage(env, evenementId) {
     }
 
     const parStatut = (statut) => inscrits.filter((i) => i.statut === statut);
+    const retard = parStatut('retard');
     const banc = parStatut('banc');
     const peutEtre = parStatut('peut_etre');
     const absents = parStatut('absent');
+    if (retard.length) {
+      sections.push([`⏰ **__Retard__** (${retard.length})`, ...retard.map((i) => `${ICONES_CLASSES[i.role] ?? ''} ${ligne(i)}`)]);
+    }
     if (banc.length) {
-      sections.push([`🪑 **__Banc__** (${banc.length})`, ...banc.map((i) => `${ICONES_CLASSES[i.role] ?? ''} ${ligne(i, false)}`)]);
+      sections.push([`🪑 **__Bench__** (${banc.length})`, ...banc.map((i) => `${ICONES_CLASSES[i.role] ?? ''} ${ligne(i, false)}`)]);
     }
     if (peutEtre.length) {
       sections.push([`❓ **__Peut-être__** (${peutEtre.length})`, ...peutEtre.map((i) => ligne(i, false))]);
@@ -1091,7 +1144,15 @@ async function contenuMessage(env, evenementId) {
       ? []
       : [
           { type: 1, components: [bouton('tank', 'Tank', '🛡️', 1), bouton('heal', 'Heal', '💚', 3), bouton('dps', 'DPS', '⚔️', 4)] },
-          { type: 1, components: [bouton('retard', 'En retard', '⏰'), bouton('peut_etre', 'Peut-être', '❓'), bouton('absent', 'Absent', '❌')] }
+          {
+            type: 1,
+            components: [
+              bouton('retard', 'Retard', '⏰'),
+              bouton('banc', 'Bench', '🪑'),
+              bouton('peut_etre', 'Peut-être', '❓'),
+              bouton('absent', 'Absent', '❌')
+            ]
+          }
         ],
     allowed_mentions: { parse: [] }
   };
@@ -1474,8 +1535,9 @@ function formaterNombre(n) {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 }
 
-function json(objet) {
+function json(objet, statut = 200) {
   return new Response(JSON.stringify(objet), {
+    status: statut,
     headers: { 'Content-Type': 'application/json' }
   });
 }
