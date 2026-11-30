@@ -42,6 +42,16 @@
           </div>
         </div>
 
+        <fieldset class="classes">
+          <legend>Classe</legend>
+          <div class="classes-choix">
+            <label class="classe-option"><input type="radio" name="classe" value="Tank"><span>🛡️ Tank</span></label>
+            <label class="classe-option"><input type="radio" name="classe" value="DPS"><span>⚔️ DPS</span></label>
+            <label class="classe-option"><input type="radio" name="classe" value="Heal"><span>💚 Heal</span></label>
+          </div>
+          <p id="classe-forcee" class="aide" hidden>Avec Épée et bouclier, la classe Tank est obligatoire.</p>
+        </fieldset>
+
         <label for="cp">Combat Power (CP)</label>
         <input id="cp" type="number" min="0" max="100000" step="1" inputmode="numeric" required>
 
@@ -68,7 +78,9 @@
       <div class="stats">
         <div class="stat"><span class="stat-valeur" id="stat-membres">0</span><span class="stat-label">Membres</span></div>
         <div class="stat"><span class="stat-valeur" id="stat-moyenne">0</span><span class="stat-label">CP moyen</span></div>
-        <div class="stat"><span class="stat-valeur" id="stat-max">0</span><span class="stat-label">Meilleur CP</span></div>
+        <div class="stat"><span class="stat-valeur" id="stat-tank">0</span><span class="stat-label">🛡️ Tanks</span></div>
+        <div class="stat"><span class="stat-valeur" id="stat-heal">0</span><span class="stat-label">💚 Heals</span></div>
+        <div class="stat"><span class="stat-valeur" id="stat-dps">0</span><span class="stat-label">⚔️ DPS</span></div>
       </div>
 
       <div class="filtres">
@@ -77,8 +89,13 @@
           <input id="filtre-recherche" type="search" placeholder="Pseudo…" autocomplete="off">
         </div>
         <div>
-          <label for="filtre-arme">Arme</label>
-          <select id="filtre-arme"></select>
+          <label for="filtre-classe">Classe</label>
+          <select id="filtre-classe">
+            <option value="">Toutes</option>
+            <option value="Tank">Tank</option>
+            <option value="Heal">Heal</option>
+            <option value="DPS">DPS</option>
+          </select>
         </div>
       </div>
 
@@ -87,8 +104,9 @@
           <thead>
             <tr>
               <th scope="col" aria-sort="none"><button type="button" data-tri="pseudo">Pseudo</button></th>
+              <th scope="col" aria-sort="ascending"><button type="button" data-tri="classe">Classe</button></th>
               <th scope="col">Armes</th>
-              <th scope="col" aria-sort="descending"><button type="button" data-tri="cp">CP</button></th>
+              <th scope="col" aria-sort="none"><button type="button" data-tri="cp">CP</button></th>
               <th scope="col" aria-sort="none"><button type="button" data-tri="role">Rôle</button></th>
               <th scope="col" aria-sort="none"><button type="button" data-tri="maj">Mis à jour</button></th>
             </tr>

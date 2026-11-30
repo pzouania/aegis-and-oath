@@ -49,6 +49,7 @@ body {
   color: #B4CCEB;
 }
 
+/* Boutons */
 .btn {
   width: 100%;
   min-height: 48px;
@@ -68,6 +69,14 @@ body {
   border: 1px solid #F2D27E;
 }
 .btn-secondaire:hover { background: rgba(242, 210, 126, 0.1); }
+
+.btn-or {
+  margin-top: 14px;
+  background: linear-gradient(180deg, #F6D98A, #C99A3B);
+  color: #0A1630;
+}
+.btn-or:hover { background: linear-gradient(180deg, #FFE7A8, #D8AA4A); }
+.btn-or:disabled { opacity: 0.6; cursor: wait; }
 
 .profil {
   display: flex;
@@ -100,7 +109,8 @@ body {
   color: #F2D27E;
 }
 
-.formulaire label {
+.formulaire label,
+.classes legend {
   margin-top: 6px;
   font-size: 14px;
   font-weight: 600;
@@ -131,30 +141,32 @@ body {
   gap: 12px;
 }
 
-@media (max-width: 420px) {
-  .ligne { grid-template-columns: 1fr; }
+/* Choix de la classe */
+.classes { margin: 0; padding: 0; border: none; }
+.classes legend { padding: 0; margin-bottom: 6px; }
+.classes-choix { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.formulaire .classe-option { margin: 0; cursor: pointer; }
+.formulaire .classe-option input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; padding: 0; }
+.classe-option span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid rgba(180, 204, 235, 0.35);
+  border-radius: 8px;
+  background: #0A1630;
+  color: #DCE6F5;
+  font-weight: 600;
 }
+.classe-option input:checked + span { border-color: #F2D27E; background: rgba(242, 210, 126, 0.15); color: #F2D27E; }
+.classe-option input:focus-visible + span { outline: 2px solid #4FA3FF; outline-offset: 1px; }
+.classe-option input:disabled + span { opacity: 0.35; cursor: not-allowed; }
 
-.btn-or {
-  margin-top: 14px;
-  background: linear-gradient(180deg, #F6D98A, #C99A3B);
-  color: #0A1630;
-}
-.btn-or:hover { background: linear-gradient(180deg, #FFE7A8, #D8AA4A); }
-.btn-or:disabled { opacity: 0.6; cursor: wait; }
+.aide { margin: 6px 0 0; font-size: 13px; color: #8FA6C6; }
 
-.succes {
-  margin: 8px 0 0;
-  text-align: center;
-  color: #7FE0A8;
-}
-
-.maj {
-  margin: 4px 0 0;
-  text-align: center;
-  font-size: 13px;
-  color: #8FA6C6;
-}
+.succes { margin: 8px 0 0; text-align: center; color: #7FE0A8; }
+.maj { margin: 4px 0 0; text-align: center; font-size: 13px; color: #8FA6C6; }
 
 /* Roster */
 .panneau {
@@ -167,11 +179,11 @@ body {
 }
 
 .roster-vide { margin: 0; text-align: center; line-height: 1.6; color: #B4CCEB; }
-.roster-vide code, .tableau code { color: #F2D27E; }
+.roster-vide code { color: #F2D27E; }
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 12px;
   margin: 16px 0;
 }
@@ -231,6 +243,7 @@ body {
 .tableau .cp { font-weight: 700; color: #F2D27E; }
 .tableau .discord { display: block; font-size: 12px; color: #8FA6C6; }
 
+/* Badges */
 .badge {
   display: inline-block;
   padding: 3px 10px;
@@ -241,9 +254,13 @@ body {
 .badge-chef { background: rgba(242, 210, 126, 0.18); color: #F2D27E; border: 1px solid #F2D27E; }
 .badge-officier { background: rgba(79, 163, 255, 0.18); color: #9CCBFF; border: 1px solid #4FA3FF; }
 .badge-membre { background: rgba(180, 204, 235, 0.1); color: #B4CCEB; border: 1px solid rgba(180, 204, 235, 0.35); }
+.classe-tank { background: rgba(79, 163, 255, 0.15); color: #A9D1FF; border: 1px solid #6FB3FF; }
+.classe-heal { background: rgba(63, 207, 142, 0.15); color: #8FF0C0; border: 1px solid #3FCF8E; }
+.classe-dps { background: rgba(255, 107, 107, 0.15); color: #FFB3B3; border: 1px solid #FF7B7B; }
+.classe-aucune { background: rgba(180, 204, 235, 0.08); color: #8FA6C6; font-style: italic; border: 1px dashed rgba(180, 204, 235, 0.35); }
 
-@media (max-width: 520px) {
-  .stats { grid-template-columns: 1fr; }
+@media (max-width: 420px) {
+  .ligne { grid-template-columns: 1fr; }
 }
 
 .erreur {

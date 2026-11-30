@@ -3,7 +3,8 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-// Liste des armes : ajoute ici les nouvelles armes quand le jeu en sort.
+// Liste des armes : ajoute ici les nouvelles armes quand le jeu en sort
+// (et dans src/index.js pour le bot).
 const ARMES = [
   'Espadon',
   'Épée et bouclier',
@@ -16,7 +17,13 @@ const ARMES = [
   'Orbe',
   'Gantelet'
 ];
+const EPEE_BOUCLIER = 'Épée et bouclier';
+const CLASSES = ['Tank', 'DPS', 'Heal'];
+const ORDRE_CLASSES = { Tank: 0, Heal: 1, DPS: 2 };
+const ORDRE_ROLES = { chef: 0, officier: 1, membre: 2 };
+const NOMS_ROLES = { chef: 'Chef', officier: 'Officier', membre: 'Membre' };
 
+// Connexion et fiche personnage
 const vueConnexion = document.getElementById('vue-connexion');
 const vueAccueil = document.getElementById('vue-accueil');
 const zoneErreur = document.getElementById('erreur');
@@ -24,6 +31,8 @@ const formulaire = document.getElementById('form-perso');
 const champPseudo = document.getElementById('pseudo-jeu');
 const champArme1 = document.getElementById('arme-1');
 const champArme2 = document.getElementById('arme-2');
+const champsClasse = document.querySelectorAll('input[name="classe"]');
+const aideClasse = document.getElementById('classe-forcee');
 const champCp = document.getElementById('cp');
 const btnEnregistrer = document.getElementById('btn-enregistrer');
 const zoneSucces = document.getElementById('succes');
@@ -36,28 +45,28 @@ const rosterContenu = document.getElementById('roster-contenu');
 const rosterLignes = document.getElementById('roster-lignes');
 const rosterAucun = document.getElementById('roster-aucun');
 const filtreRecherche = document.getElementById('filtre-recherche');
-const filtreArme = document.getElementById('filtre-arme');
-const ORDRE_ROLES = { chef: 0, officier: 1, membre: 2 };
-const NOMS_ROLES = { chef: 'Chef', officier: 'Officier', membre: 'Membre' };
+const filtreClasse = document.getElementById('filtre-classe');
 
 let membresRoster = [];
-let tri = { colonne: 'cp', sens: -1 }; // -1 = décroissant
+let tri = { colonne: 'classe', sens: 1 }; // par classe, puis par CP
 
 let utilisateurId = null; // identifiant du compte du site
-let profilId = null;       // identifiant du profil (lié à Discord)
+let profilId = null;      // identifiant du profil (lié à Discord)
 
 remplirArmes();
-remplirFiltreArmes();
+
+champArme1.addEventListener('change', appliquerClasseForcee);
+champArme2.addEventListener('change', appliquerClasseForcee);
 
 filtreRecherche.addEventListener('input', afficherRoster);
-filtreArme.addEventListener('change', afficherRoster);
+filtreClasse.addEventListener('change', afficherRoster);
 for (const bouton of document.querySelectorAll('[data-tri]')) {
   bouton.addEventListener('click', () => {
     const colonne = bouton.dataset.tri;
     if (tri.colonne === colonne) {
       tri.sens = -tri.sens;
     } else {
-      tri = { colonne, sens: colonne === 'pseudo' || colonne === 'role' ? 1 : -1 };
+      tri = { colonne, sens: ['pseudo', 'role', 'classe'].includes(colonne) ? 1 : -1 };
     }
     afficherRoster();
   });
@@ -87,6 +96,7 @@ async function afficher(session) {
     utilisateurId = null;
     profilId = null;
     formulaire.reset();
+    appliquerClasseForcee();
     zoneMaj.hidden = true;
     zoneSucces.hidden = true;
     zoneErreur.hidden = true;
@@ -128,11 +138,12 @@ async function afficher(session) {
   await chargerRoster();
 }
 
-// Récupère le personnage du joueur (s'il existe) et remplit le formulaire
+// ---------- Mon personnage ----------
+
 async function chargerPersonnage() {
   const { data, error } = await supabase
     .from('personnages')
-    .select('pseudo_jeu, arme_1, arme_2, cp, updated_at')
+    .select('pseudo_jeu, arme_1, arme_2, classe, cp, updated_at')
     .eq('user_id', profilId)
     .maybeSingle();
 
@@ -145,11 +156,12 @@ async function chargerPersonnage() {
   champPseudo.value = data.pseudo_jeu;
   champArme1.value = data.arme_1 ?? '';
   champArme2.value = data.arme_2 ?? '';
+  definirClasse(data.classe);
   champCp.value = data.cp;
+  appliquerClasseForcee();
   afficherMaj(data.updated_at);
 }
 
-// Enregistrement du personnage
 formulaire.addEventListener('submit', async (event) => {
   event.preventDefault();
   zoneErreur.hidden = true;
@@ -158,6 +170,7 @@ formulaire.addEventListener('submit', async (event) => {
   const pseudoJeu = champPseudo.value.trim();
   const arme1 = champArme1.value;
   const arme2 = champArme2.value;
+  const classe = estEpeeBouclier(arme1, arme2) ? 'Tank' : classeChoisie();
   const cp = Number(champCp.value);
 
   if (pseudoJeu.length < 2 || pseudoJeu.length > 32) {
@@ -169,6 +182,9 @@ formulaire.addEventListener('submit', async (event) => {
   if (arme1 === arme2) {
     return afficherErreur('Tes deux armes doivent être différentes.');
   }
+  if (!CLASSES.includes(classe)) {
+    return afficherErreur('Choisis ta classe : Tank, DPS ou Heal.');
+  }
   if (champCp.value === '' || !Number.isInteger(cp) || cp < 0 || cp > 100000) {
     return afficherErreur('Le CP doit être un nombre entier entre 0 et 100 000.');
   }
@@ -179,7 +195,7 @@ formulaire.addEventListener('submit', async (event) => {
   const { data, error } = await supabase
     .from('personnages')
     .upsert(
-      { user_id: profilId, pseudo_jeu: pseudoJeu, arme_1: arme1, arme_2: arme2, cp },
+      { user_id: profilId, pseudo_jeu: pseudoJeu, arme_1: arme1, arme_2: arme2, classe, cp },
       { onConflict: 'user_id' }
     )
     .select('updated_at')
@@ -195,8 +211,32 @@ formulaire.addEventListener('submit', async (event) => {
 
   zoneSucces.hidden = false;
   afficherMaj(data.updated_at);
-  await chargerRoster(); // met à jour ton CP dans le roster
+  await chargerRoster(); // met à jour ta ligne dans le roster
 });
+
+// Épée et bouclier : la classe est forcée sur Tank et les autres choix sont bloqués
+function appliquerClasseForcee() {
+  const force = estEpeeBouclier(champArme1.value, champArme2.value);
+  if (force) definirClasse('Tank');
+  for (const radio of champsClasse) {
+    radio.disabled = force && radio.value !== 'Tank';
+  }
+  aideClasse.hidden = !force;
+}
+
+function estEpeeBouclier(arme1, arme2) {
+  return arme1 === EPEE_BOUCLIER || arme2 === EPEE_BOUCLIER;
+}
+
+function classeChoisie() {
+  return document.querySelector('input[name="classe"]:checked')?.value ?? '';
+}
+
+function definirClasse(valeur) {
+  for (const radio of champsClasse) {
+    radio.checked = radio.value === valeur;
+  }
+}
 
 // ---------- Roster ----------
 
@@ -204,7 +244,7 @@ formulaire.addEventListener('submit', async (event) => {
 async function chargerRoster() {
   const { data, error } = await supabase
     .from('membres')
-    .select('role, guildes(nom), profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, cp, updated_at))');
+    .select('role, guildes(nom), profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, classe, cp, updated_at))');
 
   if (error) {
     afficherErreur('Impossible de charger le roster : ' + error.message);
@@ -231,6 +271,7 @@ async function chargerRoster() {
       discord: profil?.pseudo_discord ?? '',
       arme1: perso?.arme_1 ?? '',
       arme2: perso?.arme_2 ?? '',
+      classe: perso?.classe ?? '',
       cp: perso?.cp ?? 0,
       maj: perso?.updated_at ?? null
     };
@@ -241,18 +282,21 @@ async function chargerRoster() {
   document.getElementById('stat-membres').textContent = membresRoster.length;
   document.getElementById('stat-moyenne').textContent =
     formaterNombre(Math.round(cps.reduce((a, b) => a + b, 0) / cps.length));
-  document.getElementById('stat-max').textContent = formaterNombre(Math.max(...cps));
+  for (const classe of CLASSES) {
+    document.getElementById('stat-' + classe.toLowerCase()).textContent =
+      membresRoster.filter((m) => m.classe === classe).length;
+  }
 
   afficherRoster();
 }
 
 function afficherRoster() {
   const recherche = filtreRecherche.value.trim().toLowerCase();
-  const arme = filtreArme.value;
+  const classe = filtreClasse.value;
 
   const lignes = membresRoster
     .filter((m) => !recherche || m.pseudo.toLowerCase().includes(recherche) || m.discord.toLowerCase().includes(recherche))
-    .filter((m) => !arme || m.arme1 === arme || m.arme2 === arme)
+    .filter((m) => !classe || m.classe === classe)
     .sort(comparer);
 
   rosterLignes.replaceChildren();
@@ -270,21 +314,21 @@ function afficherRoster() {
       tdPseudo.append(discord);
     }
 
+    const tdClasse = document.createElement('td');
+    tdClasse.append(badge(m.classe || 'À définir', 'classe-' + (m.classe ? m.classe.toLowerCase() : 'aucune')));
+
     const tdArmes = cellule([m.arme1, m.arme2].filter(Boolean).join(' + ') || '—');
     const tdCp = cellule(formaterNombre(m.cp));
     tdCp.className = 'cp';
 
     const tdRole = document.createElement('td');
-    const badge = document.createElement('span');
-    badge.className = 'badge badge-' + m.role;
-    badge.textContent = NOMS_ROLES[m.role] ?? m.role;
-    tdRole.append(badge);
+    tdRole.append(badge(NOMS_ROLES[m.role] ?? m.role, 'badge-' + m.role));
 
     const tdMaj = cellule(
       m.maj ? new Date(m.maj).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : '—'
     );
 
-    tr.append(tdPseudo, tdArmes, tdCp, tdRole, tdMaj);
+    tr.append(tdPseudo, tdClasse, tdArmes, tdCp, tdRole, tdMaj);
     rosterLignes.append(tr);
   }
   rosterAucun.hidden = lignes.length > 0;
@@ -303,38 +347,27 @@ function comparer(a, b) {
   let resultat;
   switch (tri.colonne) {
     case 'pseudo': resultat = a.pseudo.localeCompare(b.pseudo, 'fr'); break;
+    case 'classe': resultat = (ORDRE_CLASSES[a.classe] ?? 9) - (ORDRE_CLASSES[b.classe] ?? 9); break;
     case 'role': resultat = ORDRE_ROLES[a.role] - ORDRE_ROLES[b.role]; break;
     case 'maj': resultat = new Date(a.maj ?? 0) - new Date(b.maj ?? 0); break;
     default: resultat = a.cp - b.cp;
   }
-  return resultat * tri.sens || b.cp - a.cp;
+  return resultat * tri.sens || b.cp - a.cp; // à égalité : CP décroissant
+}
+
+// ---------- Outils ----------
+
+function badge(texte, classeCss) {
+  const span = document.createElement('span');
+  span.className = 'badge ' + classeCss;
+  span.textContent = texte;
+  return span;
 }
 
 function cellule(texte) {
   const td = document.createElement('td');
   td.textContent = texte;
   return td;
-}
-
-function remplirFiltreArmes() {
-  const toutes = document.createElement('option');
-  toutes.value = '';
-  toutes.textContent = 'Toutes';
-  filtreArme.append(toutes);
-  for (const arme of ARMES) {
-    const option = document.createElement('option');
-    option.value = arme;
-    option.textContent = arme;
-    filtreArme.append(option);
-  }
-}
-
-function premier(valeur) {
-  return Array.isArray(valeur) ? (valeur[0] ?? null) : (valeur ?? null);
-}
-
-function formaterNombre(n) {
-  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 }
 
 function remplirArmes() {
@@ -350,6 +383,14 @@ function remplirArmes() {
       select.append(option);
     }
   }
+}
+
+function premier(valeur) {
+  return Array.isArray(valeur) ? (valeur[0] ?? null) : (valeur ?? null);
+}
+
+function formaterNombre(n) {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 }
 
 function afficherMaj(date) {
