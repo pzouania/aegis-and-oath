@@ -174,6 +174,9 @@ export default {
     if (url.pathname === '/admin/enregistrer-commandes') {
       return enregistrerCommandes(url, env);
     }
+    if (url.pathname === '/admin/installer-emojis') {
+      return installerEmojis(request, url, env);
+    }
     return env.ASSETS.fetch(request);
   }
 };
@@ -666,9 +669,11 @@ async function commandeRoster(interaction, env) {
   if (!liste.length) return reponse(`**${guilde.nom}** n'a encore aucun membre.`, true);
 
   const ICONES_ROLES = { chef: ' 👑', officier: ' 🎖️', membre: '' };
+  const emojis = await emojisArmes(env);
   const ligne = (m) => {
-    const armes = [m.perso.arme_1, m.perso.arme_2].filter(Boolean).join(' + ');
-    return `**${m.perso.pseudo_jeu}**${ICONES_ROLES[m.role] ?? ''} — ${formaterNombre(m.perso.cp)} CP · ${armes}`;
+    const icones = iconeCombo(emojis, m.perso.arme_1, m.perso.arme_2);
+    const armes = icones || [m.perso.arme_1, m.perso.arme_2].filter(Boolean).join(' + ');
+    return `${armes} **${m.perso.pseudo_jeu}**${ICONES_ROLES[m.role] ?? ''} — ${formaterNombre(m.perso.cp)} CP`;
   };
 
   const classesAffichees = filtre ? [filtre] : ['Tank', 'Heal', 'DPS'];
@@ -678,7 +683,7 @@ async function commandeRoster(interaction, env) {
     if (groupe.length > 12) lignes.push(`… et ${groupe.length - 12} autres`);
     return {
       name: `${ICONES_CLASSES[classe]} ${classe} — ${groupe.length}`,
-      value: lignes.join('\n') || '_Personne_'
+      value: couper(lignes, 1024) || '_Personne_'
     };
   });
 
@@ -963,7 +968,7 @@ async function contenuMessage(env, evenementId) {
   const e = (await supabase(
     env,
     `evenements?id=eq.${evenementId}&select=*,createur:profiles!evenements_createur_id_fkey(personnages(pseudo_jeu)),` +
-      'inscriptions(statut,role,inscrit_le,profiles(pseudo_discord,personnages(pseudo_jeu,classe,cp)))'
+      'inscriptions(statut,role,inscrit_le,profiles(pseudo_discord,personnages(pseudo_jeu,classe,cp,arme_1,arme_2)))'
   ))[0];
 
   const t = Math.floor(new Date(e.debut).getTime() / 1000);
@@ -978,36 +983,16 @@ async function contenuMessage(env, evenementId) {
         role: i.role,
         date: new Date(i.inscrit_le).getTime(),
         nom: perso?.pseudo_jeu ?? profil?.pseudo_discord ?? '?',
-        cp: perso?.cp ?? 0
+        cp: perso?.cp ?? 0,
+        arme1: perso?.arme_1 ?? '',
+        arme2: perso?.arme_2 ?? ''
       };
     })
-    .sort((a, b) => a.date - b.date); // ordre d'inscription, comme Raid-Helper
+    .sort((a, b) => a.date - b.date);
 
-  const sousSeuil = (i) => (e.cp_min && i.cp < e.cp_min ? ' ⚠️' : '');
-
-  // Colonnes par rôle (présents + en retard)
-  const colonnes = ['Tank', 'Heal', 'DPS'].map((role) => {
-    const groupe = inscrits.filter((i) => i.role === role && (i.statut === 'present' || i.statut === 'retard'));
-    const limite = { Tank: e.limite_tank, Heal: e.limite_heal, DPS: e.limite_dps }[role];
-    const compteur = limite !== null && limite !== undefined ? `${groupe.length}/${limite}` : `${groupe.length}`;
-    const lignes = groupe.slice(0, 20).map(
-      (i, n) => `\`${n + 1}\` ${i.nom}${i.statut === 'retard' ? ' ⏰' : ''}${sousSeuil(i)}`
-    );
-    if (groupe.length > 20) lignes.push(`… +${groupe.length - 20}`);
-    return { name: `${ICONES_CLASSES[role]} ${role} (${compteur})`, value: lignes.join('\n') || '—', inline: true };
-  });
-
-  const liste = (statut) => inscrits.filter((i) => i.statut === statut);
-  const ligneNoms = (groupe, avecRole) =>
-    groupe.map((i) => (avecRole && i.role ? `${ICONES_CLASSES[i.role]} ${i.nom}` : i.nom)).join(', ').slice(0, 1000);
-
-  const autres = [];
-  const banc = liste('banc');
-  const peutEtre = liste('peut_etre');
-  const absents = liste('absent');
-  if (banc.length) autres.push({ name: `🪑 Banc (${banc.length})`, value: ligneNoms(banc, true) });
-  if (peutEtre.length) autres.push({ name: `❓ Peut-être (${peutEtre.length})`, value: ligneNoms(peutEtre, true) });
-  if (absents.length) autres.push({ name: `❌ Absents (${absents.length})`, value: ligneNoms(absents, false) });
+  // Numéro d'inscription global (comme Raid-Helper), absents exclus
+  let numero = 0;
+  for (const i of inscrits) i.numero = i.statut === 'absent' ? null : ++numero;
 
   const presents = inscrits.filter((i) => i.statut === 'present' || i.statut === 'retard');
   const moyenne = presents.length ? Math.round(presents.reduce((s, i) => s + i.cp, 0) / presents.length) : 0;
@@ -1021,16 +1006,75 @@ async function contenuMessage(env, evenementId) {
   if (e.annule) lignesDescription.unshift('## ❌ ÉVÉNEMENT ANNULÉ');
   else if (e.ferme) lignesDescription.unshift('🔒 **Inscriptions fermées**');
 
-  const embed = {
-    title: `${ICONES_EVENEMENT[e.type] ?? '📌'} ${e.type} — ${e.titre}`,
-    description: lignesDescription.join('\n'),
-    color: e.annule ? 0x8a8a8a : COULEUR_OR,
-    fields: [...colonnes, ...autres],
-    footer: {
-      text: `${presents.length} inscrit(s) · CP moyen ${formaterNombre(moyenne)} · Re-clique sur ton choix pour te désinscrire`
-    },
-    timestamp: e.debut
+  const emojis = await emojisArmes(env);
+
+  // Construit l'embed ; si c'est trop long pour Discord (6 000 caractères), on retire les icônes
+  const construire = (avecIcones) => {
+    const combo = (i) => (avecIcones ? iconeCombo(emojis, i.arme1, i.arme2) : '');
+    const cleCombo = (i) => [i.arme1, i.arme2].sort().join('+');
+    const sousSeuil = (i) => (e.cp_min && i.cp < e.cp_min ? ' ⚠️' : '');
+    const ligne = (i, gras = true) =>
+      `${combo(i)} \`${i.numero}\` ${gras ? `**${i.nom}**` : i.nom}${i.statut === 'retard' ? ' ⏰' : ''}${sousSeuil(i)}`.trim();
+
+    const sections = [];
+
+    // Une section par rôle, membres regroupés par combo d'armes puis par numéro
+    for (const role of ['Tank', 'DPS', 'Heal']) {
+      const groupe = presents
+        .filter((i) => i.role === role)
+        .sort((a, b) => cleCombo(a).localeCompare(cleCombo(b)) || a.numero - b.numero);
+      const limite = { Tank: e.limite_tank, Heal: e.limite_heal, DPS: e.limite_dps }[role];
+      const compteur = limite !== null && limite !== undefined ? `${groupe.length}/${limite}` : `${groupe.length}`;
+      sections.push([`${ICONES_CLASSES[role]} **__${role}__** (${compteur})`, ...(groupe.length ? groupe.map((i) => ligne(i)) : ['—'])]);
+    }
+
+    const parStatut = (statut) => inscrits.filter((i) => i.statut === statut);
+    const banc = parStatut('banc');
+    const peutEtre = parStatut('peut_etre');
+    const absents = parStatut('absent');
+    if (banc.length) {
+      sections.push([`🪑 **__Banc__** (${banc.length})`, ...banc.map((i) => `${ICONES_CLASSES[i.role] ?? ''} ${ligne(i, false)}`)]);
+    }
+    if (peutEtre.length) {
+      sections.push([`❓ **__Peut-être__** (${peutEtre.length})`, ...peutEtre.map((i) => ligne(i, false))]);
+    }
+    if (absents.length) {
+      sections.push([`❌ **__Absents__** (${absents.length})`, absents.map((i) => i.nom).join(', ')]);
+    }
+
+    // Découpe chaque section en blocs de 1 024 caractères maximum (limite d'un champ Discord)
+    const fields = [];
+    for (const lignes of sections) {
+      let bloc = '';
+      for (const l of lignes) {
+        const morceau = l.slice(0, 1000);
+        if (bloc.length + morceau.length + 1 > 1024) {
+          fields.push({ name: '​', value: bloc });
+          bloc = '';
+        }
+        bloc += (bloc ? '\n' : '') + morceau;
+      }
+      if (bloc) fields.push({ name: '​', value: bloc });
+    }
+
+    return {
+      title: `${ICONES_EVENEMENT[e.type] ?? '📌'} ${e.type} — ${e.titre}`,
+      description: lignesDescription.join('\n'),
+      color: e.annule ? 0x8a8a8a : COULEUR_OR,
+      fields: fields.slice(0, 25),
+      footer: {
+        text: `${presents.length} inscrit(s) · CP moyen ${formaterNombre(moyenne)} · Re-clique sur ton choix pour te désinscrire`
+      },
+      timestamp: e.debut
+    };
   };
+
+  const tailleEmbed = (embed) =>
+    embed.title.length + embed.description.length + embed.footer.text.length +
+    embed.fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
+
+  let embed = construire(true);
+  if (tailleEmbed(embed) > 5900 || embed.fields.length > 25) embed = construire(false);
 
   const bouton = (action, label, emoji, style = 2) => ({
     type: 2,
@@ -1051,6 +1095,142 @@ async function contenuMessage(env, evenementId) {
         ],
     allowed_mentions: { parse: [] }
   };
+}
+
+// Icônes d'armes : emojis de l'application Discord, installés via /admin/installer-emojis
+const CODES_ARMES = {
+  'Espadon': 'esp',
+  'Épée et bouclier': 'eb',
+  'Dagues': 'dag',
+  'Arbalète': 'arb',
+  'Arc long': 'arc',
+  'Bâton': 'bat',
+  'Baguette': 'bag',
+  'Lance': 'lan',
+  'Orbe': 'orb',
+  'Gantelet': 'gan'
+};
+let cacheEmojis = null; // gardé 10 minutes pour éviter d'appeler Discord à chaque clic
+
+async function emojisArmes(env) {
+  if (cacheEmojis && Date.now() - cacheEmojis.date < 10 * 60 * 1000) return cacheEmojis.liste;
+  const liste = {};
+  try {
+    const r = await discord(env, `/applications/${env.DISCORD_APP_ID}/emojis`, 'GET');
+    if (r.ok) {
+      const { items } = await r.json();
+      for (const emoji of items ?? []) liste[emoji.name] = `<:${emoji.name}:${emoji.id}>`;
+    }
+  } catch (erreur) {
+    console.error('Emojis indisponibles', erreur);
+  }
+  cacheEmojis = { date: Date.now(), liste };
+  return liste;
+}
+
+// Une icône par combo d'armes (45 combinaisons), nommée par exemple "v2_eb_esp".
+// Épée et bouclier est toujours affiché en premier. Change VERSION_ICONES si tu redessines les icônes.
+const VERSION_ICONES = 'v2';
+
+function nomCombo(arme1, arme2) {
+  const ordre = Object.values(CODES_ARMES);
+  let a = CODES_ARMES[arme1];
+  let b = CODES_ARMES[arme2];
+  if (!a || !b || a === b) return null;
+  if (b === 'eb' || (a !== 'eb' && ordre.indexOf(a) > ordre.indexOf(b))) [a, b] = [b, a];
+  return `${VERSION_ICONES}_${a}_${b}`;
+}
+
+function iconeCombo(emojis, arme1, arme2) {
+  const nom = nomCombo(arme1, arme2);
+  return (nom && emojis[nom]) || '';
+}
+
+// /admin/installer-emojis?cle=... : envoie les icônes de public/emojis/ à Discord
+// et supprime les anciennes versions. 20 opérations par appel (limites de Cloudflare) :
+// recharge la page jusqu'à ce que tout soit terminé.
+async function installerEmojis(request, url, env) {
+  if (!env.ADMIN_KEY || url.searchParams.get('cle') !== env.ADMIN_KEY) {
+    return new Response('Accès refusé', { status: 403 });
+  }
+
+  const r = await discord(env, `/applications/${env.DISCORD_APP_ID}/emojis`, 'GET');
+  if (!r.ok) return new Response(`❌ Erreur Discord ${r.status} : ${await r.text()}`, { status: 500 });
+  const existants = (await r.json()).items ?? [];
+  const nomsExistants = new Set(existants.map((emoji) => emoji.name));
+
+  // Les 45 icônes attendues
+  const armes = Object.keys(CODES_ARMES);
+  const attendues = new Map();
+  for (let i = 0; i < armes.length; i++) {
+    for (let j = i + 1; j < armes.length; j++) {
+      attendues.set(nomCombo(armes[i], armes[j]), `${armes[i]} + ${armes[j]}`);
+    }
+  }
+
+  // Anciennes icônes d'armes (versions précédentes) à supprimer
+  const obsoletes = existants.filter(
+    (emoji) => /^(v\d+_)?[a-z]{2,3}(_[a-z]{2,3})?$/.test(emoji.name) && !attendues.has(emoji.name)
+  );
+  const aInstaller = [...attendues].filter(([nom]) => !nomsExistants.has(nom));
+
+  const rapport = [];
+  let operations = 0;
+
+  for (const emoji of obsoletes) {
+    if (operations >= 20) break;
+    const suppression = await discord(env, `/applications/${env.DISCORD_APP_ID}/emojis/${emoji.id}`, 'DELETE');
+    rapport.push(`• ancienne icône ${emoji.name} : ${suppression.ok ? '🗑️ supprimée' : `❌ erreur ${suppression.status}`}`);
+    operations++;
+  }
+
+  let installees = 0;
+  for (const [nom, libelle] of aInstaller) {
+    if (operations >= 20) break;
+    operations++;
+    const image = await env.ASSETS.fetch(new URL(`/emojis/${nom}.png`, url.origin));
+    if (!image.ok) {
+      rapport.push(`• ${libelle} : ❌ image /emojis/${nom}.png introuvable`);
+      continue;
+    }
+    const base64 = enBase64(new Uint8Array(await image.arrayBuffer()));
+    const envoi = await discord(env, `/applications/${env.DISCORD_APP_ID}/emojis`, 'POST', {
+      name: nom,
+      image: `data:image/png;base64,${base64}`
+    });
+    if (envoi.ok) installees++;
+    rapport.push(`• ${libelle} : ${envoi.ok ? '✅ installé' : `❌ erreur ${envoi.status} ${await envoi.text()}`}`);
+  }
+
+  cacheEmojis = null;
+  const restant = obsoletes.length + aInstaller.length - operations;
+  const entete = obsoletes.length + aInstaller.length === 0
+    ? '✅ Les 45 icônes de combos sont à jour.'
+    : restant > 0
+      ? `⏳ ${operations} opérations faites. Il en reste ${restant} : recharge cette page pour continuer.`
+      : '✅ Toutes les icônes de combos sont à jour !';
+
+  return new Response(`${entete}\n\n${rapport.join('\n')}`, {
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+  });
+}
+
+// Assemble des lignes sans dépasser la limite de caractères d'un champ Discord
+function couper(lignes, max) {
+  let texte = '';
+  for (const l of lignes) {
+    if (texte.length + l.length + 1 > max - 10) return texte + '\n…';
+    texte += (texte ? '\n' : '') + l;
+  }
+  return texte;
+}
+
+function enBase64(octets) {
+  let binaire = '';
+  for (let i = 0; i < octets.length; i += 0x8000) {
+    binaire += String.fromCharCode(...octets.subarray(i, i + 0x8000));
+  }
+  return btoa(binaire);
 }
 
 // Met à jour l'annonce Discord d'un événement (après une action d'un officier)
