@@ -19,6 +19,11 @@ const CLASSES = ['Tank', 'DPS', 'Heal'];
 const CHOIX_CLASSES = CLASSES.map((c) => ({ name: c, value: c }));
 const ICONES_CLASSES = { Tank: '🛡️', Heal: '💚', DPS: '⚔️' };
 
+// Événements
+const TYPES_EVENEMENT = ['Siège', 'Guerre de guilde', 'Boss', 'Donjon', 'Autre'];
+const ICONES_EVENEMENT = { 'Siège': '🏰', 'Guerre de guilde': '🚩', 'Boss': '🐉', 'Donjon': '🗝️', 'Autre': '📌' };
+const FUSEAU = 'Europe/Paris';
+
 // Permissions Discord qui autorisent à créer la guilde du serveur
 const PERM_ADMIN = 0x8n;
 const PERM_GERER_SERVEUR = 0x20n;
@@ -76,6 +81,52 @@ const COMMANDES = [
     contexts: [0],
     options: [
       { type: 3, name: 'classe', description: 'Afficher une seule classe', required: false, choices: CHOIX_CLASSES }
+    ]
+  },
+  {
+    name: 'event',
+    description: 'Événements de la guilde (sièges, boss, donjons…)',
+    type: 1,
+    contexts: [0],
+    options: [
+      {
+        type: 1, name: 'creer', description: 'Crée un événement dans ce salon (chef, officiers)',
+        options: [
+          { type: 3, name: 'type', description: "Type d'événement", required: true, choices: TYPES_EVENEMENT.map((t) => ({ name: t, value: t })) },
+          { type: 3, name: 'titre', description: 'Titre, ex. : Siège de Stonegard', required: true, min_length: 2, max_length: 80 },
+          { type: 3, name: 'date', description: 'Date, ex. : 06/12 ou 06/12/2026', required: true, max_length: 10 },
+          { type: 3, name: 'heure', description: 'Heure de Paris, ex. : 21:00 ou 21h', required: true, max_length: 5 },
+          { type: 3, name: 'description', description: 'Infos supplémentaires', required: false, max_length: 500 },
+          { type: 4, name: 'cp_min', description: 'CP minimum conseillé', required: false, min_value: 0, max_value: 100000 },
+          { type: 4, name: 'tanks', description: 'Nombre maximum de tanks', required: false, min_value: 0, max_value: 100 },
+          { type: 4, name: 'heals', description: 'Nombre maximum de heals', required: false, min_value: 0, max_value: 100 },
+          { type: 4, name: 'dps', description: 'Nombre maximum de DPS', required: false, min_value: 0, max_value: 100 }
+        ]
+      },
+      { type: 1, name: 'liste', description: 'Liste les prochains événements de la guilde' },
+      {
+        type: 1, name: 'fermer', description: 'Ferme ou rouvre les inscriptions (chef, officiers)',
+        options: [{ type: 3, name: 'evenement', description: "L'événement", required: true, autocomplete: true }]
+      },
+      {
+        type: 1, name: 'annuler', description: 'Annule un événement (chef, officiers)',
+        options: [{ type: 3, name: 'evenement', description: "L'événement", required: true, autocomplete: true }]
+      },
+      {
+        type: 1, name: 'ajouter', description: 'Inscrit un membre à un événement (chef, officiers)',
+        options: [
+          { type: 3, name: 'evenement', description: "L'événement", required: true, autocomplete: true },
+          { type: 6, name: 'membre', description: 'Le membre à inscrire', required: true },
+          { type: 3, name: 'role', description: 'Son rôle (par défaut : sa classe)', required: false, choices: CHOIX_CLASSES }
+        ]
+      },
+      {
+        type: 1, name: 'retirer', description: "Retire un membre d'un événement (chef, officiers)",
+        options: [
+          { type: 3, name: 'evenement', description: "L'événement", required: true, autocomplete: true },
+          { type: 6, name: 'membre', description: 'Le membre à retirer', required: true }
+        ]
+      }
     ]
   },
   {
@@ -152,10 +203,31 @@ async function gererInteraction(request, env) {
       if (nom === 'cp') return json(await commandeCp(interaction, env));
       if (nom === 'guilde') return json(await commandeGuilde(interaction, env));
       if (nom === 'roster') return json(await commandeRoster(interaction, env));
+      if (nom === 'event') return json(await commandeEvent(interaction, env));
       return json(reponse('Commande inconnue.', true));
     } catch (erreur) {
       console.error(erreur);
       return json(reponse('⚠️ Une erreur est survenue. Réessaie dans un instant.', true));
+    }
+  }
+
+  // Clic sur un bouton (inscription à un événement)
+  if (interaction.type === 3) {
+    try {
+      return json(await clicBouton(interaction, env));
+    } catch (erreur) {
+      console.error(erreur);
+      return json(reponse('⚠️ Une erreur est survenue. Réessaie dans un instant.', true));
+    }
+  }
+
+  // Autocomplétion (choix de l'événement)
+  if (interaction.type === 4) {
+    try {
+      return json(await autocompletion(interaction, env));
+    } catch (erreur) {
+      console.error(erreur);
+      return json({ type: 8, data: { choices: [] } });
     }
   }
 
@@ -660,6 +732,441 @@ async function embedGuilde(env, guilde) {
     ],
     footer: { text: 'Aegis and Oath' }
   };
+}
+
+// =========================================================
+// ÉVÉNEMENTS (inspiré de Raid-Helper)
+// =========================================================
+
+const STATUTS = {
+  present: 'Présent',
+  retard: 'En retard',
+  peut_etre: 'Peut-être',
+  banc: 'Banc',
+  absent: 'Absent'
+};
+
+// /event creer | liste | fermer | annuler | ajouter | retirer
+async function commandeEvent(interaction, env) {
+  const sous = interaction.data.options?.[0];
+  const opt = (nom) => sous.options?.find((o) => o.name === nom)?.value;
+
+  const guilde = await trouverGuildeServeur(env, interaction.guild_id);
+  if (!guilde) return reponse("Ce serveur n'a pas encore de guilde. Un administrateur peut la créer avec `/guilde creer`.", true);
+  const profil = await trouverProfil(env, idAuteur(interaction));
+
+  if (sous.name === 'liste') return listeEvenements(env, guilde);
+
+  // Toutes les autres sous-commandes : chef, officiers ou admins du serveur
+  if (!estOrganisateur(interaction, profil, guilde)) {
+    return reponse('Seuls le chef, les officiers et les administrateurs du serveur peuvent gérer les événements.', true);
+  }
+
+  if (sous.name === 'creer') return creerEvenement(interaction, env, guilde, profil, opt);
+
+  // Les sous-commandes suivantes visent un événement existant
+  const evenement = await trouverEvenement(env, opt('evenement'), guilde.id);
+  if (!evenement) return reponse('Événement introuvable. Choisis-le dans la liste proposée.', true);
+
+  if (sous.name === 'fermer') {
+    if (evenement.annule) return reponse('Cet événement est annulé.', true);
+    await modifierEvenement(env, evenement.id, { ferme: !evenement.ferme });
+    await rafraichirMessage(env, evenement.id);
+    return reponse(evenement.ferme ? `🔓 Inscriptions rouvertes pour **${evenement.titre}**.` : `🔒 Inscriptions fermées pour **${evenement.titre}**.`, true);
+  }
+
+  if (sous.name === 'annuler') {
+    if (evenement.annule) return reponse('Cet événement est déjà annulé.', true);
+    await modifierEvenement(env, evenement.id, { annule: true, ferme: true });
+    await rafraichirMessage(env, evenement.id);
+    return reponse(`❌ **${evenement.titre}** est annulé.`, true);
+  }
+
+  if (sous.name === 'ajouter' || sous.name === 'retirer') {
+    const cibleId = opt('membre');
+    const cible = await trouverProfil(env, cibleId);
+    if (!cible || cible.membre?.guilde_id !== guilde.id) {
+      return reponse(`<@${cibleId}> ne fait pas partie de **${guilde.nom}**.`, true);
+    }
+    const nomCible = cible.personnage?.pseudo_jeu ?? cible.pseudo_discord ?? 'Ce membre';
+
+    if (sous.name === 'retirer') {
+      await supabase(env, `inscriptions?evenement_id=eq.${evenement.id}&profil_id=eq.${cible.id}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' }
+      });
+      await rafraichirMessage(env, evenement.id);
+      return reponse(`**${nomCible}** a été retiré de **${evenement.titre}**.`, true);
+    }
+
+    const role = opt('role') ?? cible.personnage?.classe;
+    if (!CLASSES.includes(role)) return reponse(`Indique le rôle de **${nomCible}** (Tank, Heal ou DPS).`, true);
+    const statut = await placer(env, evenement, cible.id, role);
+    await rafraichirMessage(env, evenement.id);
+    return reponse(
+      statut === 'banc'
+        ? `**${nomCible}** est ajouté sur le **banc** (les ${role} sont complets).`
+        : `**${nomCible}** est inscrit en **${role}** à **${evenement.titre}**.`,
+      true
+    );
+  }
+
+  return reponse('Sous-commande inconnue.', true);
+}
+
+async function creerEvenement(interaction, env, guilde, profil, opt) {
+  const debut = lireDateHeure(opt('date'), opt('heure'));
+  if (!debut) {
+    return reponse('Date ou heure invalide. Exemples : date `06/12` ou `06/12/2026`, heure `21:00` ou `21h`.', true);
+  }
+  if (debut.getTime() < Date.now()) {
+    return reponse('Cette date est déjà passée.', true);
+  }
+
+  const lignes = await supabase(env, 'evenements', {
+    method: 'POST',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({
+      guilde_id: guilde.id,
+      type: opt('type'),
+      titre: opt('titre').trim(),
+      description: opt('description')?.trim() || null,
+      debut: debut.toISOString(),
+      cp_min: opt('cp_min') ?? null,
+      limite_tank: opt('tanks') ?? null,
+      limite_heal: opt('heals') ?? null,
+      limite_dps: opt('dps') ?? null,
+      createur_id: profil?.id ?? null,
+      discord_channel_id: interaction.channel_id
+    })
+  });
+  const evenement = lignes[0];
+
+  // Le bot poste l'annonce dans le salon (il pourra la modifier à chaque inscription)
+  const contenu = await contenuMessage(env, evenement.id);
+  const r = await discord(env, `/channels/${interaction.channel_id}/messages`, 'POST', contenu);
+  if (!r.ok) {
+    await supabase(env, `evenements?id=eq.${evenement.id}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+    return reponse("Je n'ai pas pu poster l'annonce dans ce salon. Vérifie que le bot a le droit d'y voir les messages et d'en envoyer.", true);
+  }
+  const message = await r.json();
+  await modifierEvenement(env, evenement.id, { discord_message_id: message.id });
+
+  return reponse(`✅ Événement **${evenement.titre}** créé ! Les membres peuvent s'inscrire avec les boutons.`, true);
+}
+
+async function listeEvenements(env, guilde) {
+  const evenements = await supabase(
+    env,
+    `evenements?guilde_id=eq.${guilde.id}&annule=is.false&debut=gte.${new Date().toISOString()}` +
+      '&select=id,type,titre,debut,ferme,discord_channel_id,discord_message_id,inscriptions(statut)&order=debut.asc&limit=10'
+  );
+  if (!evenements.length) return reponse('Aucun événement à venir. Crée-en un avec `/event creer`.', true);
+
+  const lignes = evenements.map((e) => {
+    const t = Math.floor(new Date(e.debut).getTime() / 1000);
+    const presents = (e.inscriptions ?? []).filter((i) => i.statut === 'present' || i.statut === 'retard').length;
+    const lien = e.discord_message_id
+      ? ` · [voir](https://discord.com/channels/${guilde.discord_guild_id}/${e.discord_channel_id}/${e.discord_message_id})`
+      : '';
+    return `${ICONES_EVENEMENT[e.type] ?? '📌'} **${e.titre}** — <t:${t}:F> (<t:${t}:R>) · ${presents} inscrit(s)${e.ferme ? ' · 🔒' : ''}${lien}`;
+  });
+
+  return {
+    type: 4,
+    data: {
+      embeds: [{ title: `📅 Prochains événements — ${guilde.nom}`, description: lignes.join('\n'), color: COULEUR_OR }],
+      flags: 64,
+      allowed_mentions: { parse: [] }
+    }
+  };
+}
+
+// Clic sur un bouton d'inscription : custom_id = "ev:<id>:<action>"
+async function clicBouton(interaction, env) {
+  const [prefixe, evenementId, action] = (interaction.data.custom_id ?? '').split(':');
+  if (prefixe !== 'ev') return reponse('Bouton inconnu.', true);
+
+  const evenement = await trouverEvenement(env, evenementId);
+  if (!evenement) return reponse('Cet événement n\'existe plus.', true);
+  if (evenement.annule) return reponse('Cet événement est annulé.', true);
+  if (evenement.ferme) return reponse('🔒 Les inscriptions sont fermées.', true);
+  if (new Date(evenement.debut).getTime() < Date.now()) return reponse('Cet événement a déjà commencé.', true);
+
+  const profil = await trouverProfil(env, idAuteur(interaction));
+  if (!profil?.personnage) return reponse("Inscris-toi d'abord avec `/inscription`.", true);
+  if (profil.membre?.guilde_id !== evenement.guilde_id) {
+    return reponse("Tu ne fais pas partie de cette guilde. Rejoins-la avec `/guilde rejoindre`.", true);
+  }
+
+  const actuelle = (await supabase(
+    env,
+    `inscriptions?evenement_id=eq.${evenement.id}&profil_id=eq.${profil.id}&select=statut,role`
+  ))[0];
+
+  const roleBouton = { tank: 'Tank', heal: 'Heal', dps: 'DPS' }[action];
+  if (roleBouton) {
+    // Re-cliquer sur le même rôle = se désinscrire
+    if (actuelle && (actuelle.statut === 'present' || actuelle.statut === 'banc') && actuelle.role === roleBouton) {
+      await supprimerInscription(env, evenement.id, profil.id);
+    } else {
+      await placer(env, evenement, profil.id, roleBouton);
+    }
+  } else if (['retard', 'peut_etre', 'absent'].includes(action)) {
+    if (actuelle?.statut === action) {
+      await supprimerInscription(env, evenement.id, profil.id);
+    } else {
+      // En retard / peut-être : on garde le rôle choisi, sinon la classe du joueur
+      const role = action === 'absent' ? null : (actuelle?.role ?? profil.personnage.classe ?? null);
+      await enregistrerInscription(env, evenement.id, profil.id, action, role);
+    }
+  } else {
+    return reponse('Bouton inconnu.', true);
+  }
+
+  // Type 7 : met à jour le message de l'annonce
+  return { type: 7, data: await contenuMessage(env, evenement.id) };
+}
+
+// Place un joueur en "present" pour un rôle, ou sur le banc si le rôle est complet
+async function placer(env, evenement, profilId, role) {
+  const limite = { Tank: evenement.limite_tank, Heal: evenement.limite_heal, DPS: evenement.limite_dps }[role];
+  let statut = 'present';
+  if (limite !== null && limite !== undefined) {
+    const occupes = await supabase(
+      env,
+      `inscriptions?evenement_id=eq.${evenement.id}&statut=eq.present&role=eq.${role}&profil_id=neq.${profilId}&select=profil_id`
+    );
+    if (occupes.length >= limite) statut = 'banc';
+  }
+  await enregistrerInscription(env, evenement.id, profilId, statut, role);
+  return statut;
+}
+
+async function enregistrerInscription(env, evenementId, profilId, statut, role) {
+  await supabase(env, 'inscriptions?on_conflict=evenement_id,profil_id', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ evenement_id: evenementId, profil_id: profilId, statut, role })
+  });
+}
+
+async function supprimerInscription(env, evenementId, profilId) {
+  await supabase(env, `inscriptions?evenement_id=eq.${evenementId}&profil_id=eq.${profilId}`, {
+    method: 'DELETE',
+    headers: { Prefer: 'return=minimal' }
+  });
+}
+
+// Construit l'annonce : embed façon Raid-Helper + boutons
+async function contenuMessage(env, evenementId) {
+  const e = (await supabase(
+    env,
+    `evenements?id=eq.${evenementId}&select=*,createur:profiles!evenements_createur_id_fkey(personnages(pseudo_jeu)),` +
+      'inscriptions(statut,role,inscrit_le,profiles(pseudo_discord,personnages(pseudo_jeu,classe,cp)))'
+  ))[0];
+
+  const t = Math.floor(new Date(e.debut).getTime() / 1000);
+  const organisateur = premier(premier(e.createur)?.personnages)?.pseudo_jeu ?? 'un officier';
+
+  const inscrits = (e.inscriptions ?? [])
+    .map((i) => {
+      const profil = premier(i.profiles);
+      const perso = premier(profil?.personnages);
+      return {
+        statut: i.statut,
+        role: i.role,
+        date: new Date(i.inscrit_le).getTime(),
+        nom: perso?.pseudo_jeu ?? profil?.pseudo_discord ?? '?',
+        cp: perso?.cp ?? 0
+      };
+    })
+    .sort((a, b) => a.date - b.date); // ordre d'inscription, comme Raid-Helper
+
+  const sousSeuil = (i) => (e.cp_min && i.cp < e.cp_min ? ' ⚠️' : '');
+
+  // Colonnes par rôle (présents + en retard)
+  const colonnes = ['Tank', 'Heal', 'DPS'].map((role) => {
+    const groupe = inscrits.filter((i) => i.role === role && (i.statut === 'present' || i.statut === 'retard'));
+    const limite = { Tank: e.limite_tank, Heal: e.limite_heal, DPS: e.limite_dps }[role];
+    const compteur = limite !== null && limite !== undefined ? `${groupe.length}/${limite}` : `${groupe.length}`;
+    const lignes = groupe.slice(0, 20).map(
+      (i, n) => `\`${n + 1}\` ${i.nom}${i.statut === 'retard' ? ' ⏰' : ''}${sousSeuil(i)}`
+    );
+    if (groupe.length > 20) lignes.push(`… +${groupe.length - 20}`);
+    return { name: `${ICONES_CLASSES[role]} ${role} (${compteur})`, value: lignes.join('\n') || '—', inline: true };
+  });
+
+  const liste = (statut) => inscrits.filter((i) => i.statut === statut);
+  const ligneNoms = (groupe, avecRole) =>
+    groupe.map((i) => (avecRole && i.role ? `${ICONES_CLASSES[i.role]} ${i.nom}` : i.nom)).join(', ').slice(0, 1000);
+
+  const autres = [];
+  const banc = liste('banc');
+  const peutEtre = liste('peut_etre');
+  const absents = liste('absent');
+  if (banc.length) autres.push({ name: `🪑 Banc (${banc.length})`, value: ligneNoms(banc, true) });
+  if (peutEtre.length) autres.push({ name: `❓ Peut-être (${peutEtre.length})`, value: ligneNoms(peutEtre, true) });
+  if (absents.length) autres.push({ name: `❌ Absents (${absents.length})`, value: ligneNoms(absents, false) });
+
+  const presents = inscrits.filter((i) => i.statut === 'present' || i.statut === 'retard');
+  const moyenne = presents.length ? Math.round(presents.reduce((s, i) => s + i.cp, 0) / presents.length) : 0;
+
+  const lignesDescription = [
+    `📅 <t:${t}:F> · <t:${t}:R>`,
+    `👑 Organisé par **${organisateur}**`
+  ];
+  if (e.cp_min) lignesDescription.push(`⚠️ CP minimum conseillé : **${formaterNombre(e.cp_min)}**`);
+  if (e.description) lignesDescription.push('', e.description);
+  if (e.annule) lignesDescription.unshift('## ❌ ÉVÉNEMENT ANNULÉ');
+  else if (e.ferme) lignesDescription.unshift('🔒 **Inscriptions fermées**');
+
+  const embed = {
+    title: `${ICONES_EVENEMENT[e.type] ?? '📌'} ${e.type} — ${e.titre}`,
+    description: lignesDescription.join('\n'),
+    color: e.annule ? 0x8a8a8a : COULEUR_OR,
+    fields: [...colonnes, ...autres],
+    footer: {
+      text: `${presents.length} inscrit(s) · CP moyen ${formaterNombre(moyenne)} · Re-clique sur ton choix pour te désinscrire`
+    },
+    timestamp: e.debut
+  };
+
+  const bouton = (action, label, emoji, style = 2) => ({
+    type: 2,
+    style,
+    label,
+    emoji: { name: emoji },
+    custom_id: `ev:${e.id}:${action}`,
+    disabled: e.ferme || e.annule
+  });
+
+  return {
+    embeds: [embed],
+    components: e.annule
+      ? []
+      : [
+          { type: 1, components: [bouton('tank', 'Tank', '🛡️', 1), bouton('heal', 'Heal', '💚', 3), bouton('dps', 'DPS', '⚔️', 4)] },
+          { type: 1, components: [bouton('retard', 'En retard', '⏰'), bouton('peut_etre', 'Peut-être', '❓'), bouton('absent', 'Absent', '❌')] }
+        ],
+    allowed_mentions: { parse: [] }
+  };
+}
+
+// Met à jour l'annonce Discord d'un événement (après une action d'un officier)
+async function rafraichirMessage(env, evenementId) {
+  const e = (await supabase(env, `evenements?id=eq.${evenementId}&select=discord_channel_id,discord_message_id`))[0];
+  if (!e?.discord_channel_id || !e?.discord_message_id) return;
+  const contenu = await contenuMessage(env, evenementId);
+  const r = await discord(env, `/channels/${e.discord_channel_id}/messages/${e.discord_message_id}`, 'PATCH', contenu);
+  if (!r.ok) console.error('Mise à jour du message impossible', r.status, await r.text());
+}
+
+// Propose les événements à venir pendant la saisie (champ "evenement")
+async function autocompletion(interaction, env) {
+  const guilde = await trouverGuildeServeur(env, interaction.guild_id);
+  if (!guilde) return { type: 8, data: { choices: [] } };
+
+  const sous = interaction.data.options?.[0];
+  const saisie = (sous?.options?.find((o) => o.focused)?.value ?? '').toLowerCase();
+
+  const evenements = await supabase(
+    env,
+    `evenements?guilde_id=eq.${guilde.id}&annule=is.false&debut=gte.${new Date(Date.now() - 6 * 3600 * 1000).toISOString()}` +
+      '&select=id,titre,debut&order=debut.asc&limit=25'
+  );
+
+  const choices = evenements
+    .filter((e) => e.titre.toLowerCase().includes(saisie))
+    .map((e) => ({ name: `${formaterDateParis(e.debut)} — ${e.titre}`.slice(0, 100), value: e.id }));
+
+  return { type: 8, data: { choices } };
+}
+
+async function trouverEvenement(env, id, guildeId) {
+  if (!/^[0-9a-f-]{36}$/i.test(id ?? '')) return null;
+  const filtreGuilde = guildeId ? `&guilde_id=eq.${guildeId}` : '';
+  return (await supabase(env, `evenements?id=eq.${id}${filtreGuilde}&select=*`))[0] ?? null;
+}
+
+async function modifierEvenement(env, id, champs) {
+  await supabase(env, `evenements?id=eq.${id}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify(champs)
+  });
+}
+
+function estOrganisateur(interaction, profil, guilde) {
+  const rang = profil?.membre?.guilde_id === guilde.id ? profil.membre.role : null;
+  const permissions = BigInt(interaction.member?.permissions ?? '0');
+  return rang === 'chef' || rang === 'officier' || (permissions & (PERM_ADMIN | PERM_GERER_SERVEUR)) !== 0n;
+}
+
+// "06/12" ou "06/12/2026" + "21:00" ou "21h" (heure de Paris) -> Date
+function lireDateHeure(texteDate, texteHeure) {
+  const d = /^(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2}|\d{4}))?$/.exec((texteDate ?? '').trim());
+  const h = /^(\d{1,2})\s*[h:]\s*(\d{2})?$/i.exec((texteHeure ?? '').trim());
+  if (!d || !h) return null;
+
+  const jour = Number(d[1]);
+  const mois = Number(d[2]);
+  const heures = Number(h[1]);
+  const minutes = Number(h[2] ?? 0);
+  if (mois < 1 || mois > 12 || jour < 1 || jour > 31 || heures > 23 || minutes > 59) return null;
+
+  let annee;
+  if (d[3]) {
+    annee = d[3].length === 2 ? 2000 + Number(d[3]) : Number(d[3]);
+  } else {
+    // Sans année : cette année, ou l'an prochain si la date est déjà passée
+    annee = Number(new Intl.DateTimeFormat('en', { timeZone: FUSEAU, year: 'numeric' }).format(new Date()));
+    if (heureParisVersDate(annee, mois, jour, heures, minutes).getTime() < Date.now() - 24 * 3600 * 1000) annee += 1;
+  }
+
+  const date = heureParisVersDate(annee, mois, jour, heures, minutes);
+  // Refuse les dates impossibles (ex. : 31/02)
+  const verif = partiesParis(date.getTime());
+  if (verif.day !== jour || verif.month !== mois) return null;
+  return date;
+}
+
+// Convertit une heure de Paris en date UTC (gère l'heure d'été / d'hiver)
+function heureParisVersDate(annee, mois, jour, heures, minutes) {
+  const estimation = Date.UTC(annee, mois - 1, jour, heures, minutes);
+  let t = estimation - decalageParis(estimation);
+  const corrige = estimation - decalageParis(t);
+  if (corrige !== t) t = corrige;
+  return new Date(t);
+}
+
+function decalageParis(t) {
+  const p = partiesParis(t);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(t / 60000) * 60000;
+}
+
+function partiesParis(t) {
+  const parties = new Intl.DateTimeFormat('en-US', {
+    timeZone: FUSEAU, hourCycle: 'h23',
+    year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric'
+  }).formatToParts(new Date(t));
+  const p = Object.fromEntries(parties.map((x) => [x.type, Number(x.value)]));
+  return { year: p.year, month: p.month, day: p.day, hour: p.hour, minute: p.minute };
+}
+
+function formaterDateParis(iso) {
+  return new Intl.DateTimeFormat('fr-FR', {
+    timeZone: FUSEAU, weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+  }).format(new Date(iso));
+}
+
+// Appel à l'API Discord avec le token du bot
+function discord(env, chemin, methode, corps) {
+  return fetch(`https://discord.com/api/v10${chemin}`, {
+    method: methode,
+    headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' },
+    body: corps ? JSON.stringify(corps) : undefined
+  });
 }
 
 // ---------- Supabase ----------
