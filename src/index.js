@@ -6,8 +6,31 @@ const SUPABASE_URL = 'https://rfngifdockexdhjkoees.supabase.co';
 const SITE = 'https://aegis-and-oath.pzouania.workers.dev';
 const COULEUR_OR = 0xF2D27E;
 
+// Liste des armes (la même que dans public/app.js)
+const ARMES = [
+  'Espadon', 'Épée et bouclier', 'Dagues', 'Arbalète', 'Arc long',
+  'Bâton', 'Baguette', 'Lance', 'Orbe', 'Gantelet'
+];
+const CHOIX_ARMES = ARMES.map((a) => ({ name: a, value: a }));
+
+// Permissions Discord qui autorisent à créer la guilde du serveur
+const PERM_ADMIN = 0x8n;
+const PERM_GERER_SERVEUR = 0x20n;
+
 // Commandes / enregistrées auprès de Discord
 const COMMANDES = [
+  {
+    name: 'inscription',
+    description: 'Crée ton personnage Aegis and Oath',
+    type: 1,
+    contexts: [0],
+    options: [
+      { type: 3, name: 'pseudo', description: 'Ton pseudo en jeu', required: true, min_length: 2, max_length: 32 },
+      { type: 3, name: 'arme1', description: 'Ta première arme', required: true, choices: CHOIX_ARMES },
+      { type: 3, name: 'arme2', description: 'Ta deuxième arme', required: true, choices: CHOIX_ARMES },
+      { type: 4, name: 'cp', description: 'Ton Combat Power', required: true, min_value: 0, max_value: 100000 }
+    ]
+  },
   {
     name: 'profil',
     description: "Affiche ton personnage (ou celui d'un membre)",
@@ -24,6 +47,23 @@ const COMMANDES = [
     contexts: [0],
     options: [
       { type: 4, name: 'valeur', description: 'Ton nouveau CP', required: true, min_value: 0, max_value: 100000 }
+    ]
+  },
+  {
+    name: 'guilde',
+    description: 'Gérer la guilde du serveur',
+    type: 1,
+    contexts: [0],
+    options: [
+      {
+        type: 1, name: 'creer', description: 'Crée la guilde de ce serveur (administrateurs)',
+        options: [
+          { type: 3, name: 'nom', description: 'Le nom de la guilde', required: true, min_length: 2, max_length: 40 }
+        ]
+      },
+      { type: 1, name: 'rejoindre', description: 'Rejoins la guilde de ce serveur' },
+      { type: 1, name: 'quitter', description: 'Quitte ta guilde' },
+      { type: 1, name: 'info', description: 'Affiche les infos de la guilde du serveur' }
     ]
   }
 ];
@@ -61,8 +101,10 @@ async function gererInteraction(request, env) {
   if (interaction.type === 2) {
     try {
       const nom = interaction.data.name;
+      if (nom === 'inscription') return json(await commandeInscription(interaction, env));
       if (nom === 'profil') return json(await commandeProfil(interaction, env));
       if (nom === 'cp') return json(await commandeCp(interaction, env));
+      if (nom === 'guilde') return json(await commandeGuilde(interaction, env));
       return json(reponse('Commande inconnue.', true));
     } catch (erreur) {
       console.error(erreur);
@@ -158,6 +200,167 @@ async function commandeCp(interaction, env) {
   };
 }
 
+// /inscription pseudo arme1 arme2 cp
+async function commandeInscription(interaction, env) {
+  const utilisateur = interaction.member?.user ?? interaction.user;
+  const pseudo = option(interaction, 'pseudo')?.trim() ?? '';
+  const arme1 = option(interaction, 'arme1');
+  const arme2 = option(interaction, 'arme2');
+  const cp = option(interaction, 'cp');
+
+  if (pseudo.length < 2 || pseudo.length > 32) {
+    return reponse('Le pseudo doit faire entre 2 et 32 caractères.', true);
+  }
+  if (!ARMES.includes(arme1) || !ARMES.includes(arme2)) {
+    return reponse('Choisis tes armes dans la liste proposée.', true);
+  }
+  if (arme1 === arme2) {
+    return reponse('Tes deux armes doivent être différentes.', true);
+  }
+  if (!Number.isInteger(cp) || cp < 0 || cp > 100000) {
+    return reponse('Le CP doit être un nombre entier entre 0 et 100 000.', true);
+  }
+
+  let profil = await trouverProfil(env, utilisateur.id);
+  if (profil?.personnage) {
+    return reponse('Tu es déjà inscrit ! Utilise `/cp` pour ton CP, ou le site pour modifier ton personnage.', true);
+  }
+
+  // Crée le profil s'il n'existe pas encore (joueur jamais connecté au site)
+  if (!profil) {
+    const avatar = utilisateur.avatar
+      ? `https://cdn.discordapp.com/avatars/${utilisateur.id}/${utilisateur.avatar}.png`
+      : null;
+    const lignes = await supabase(env, 'profiles?on_conflict=discord_id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      body: JSON.stringify({
+        discord_id: utilisateur.id,
+        pseudo_discord: utilisateur.global_name ?? utilisateur.username,
+        avatar_url: avatar
+      })
+    });
+    profil = lignes[0];
+  }
+
+  await supabase(env, 'personnages', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ user_id: profil.id, pseudo_jeu: pseudo, arme_1: arme1, arme_2: arme2, cp })
+  });
+
+  const guilde = await trouverGuildeServeur(env, interaction.guild_id);
+  const suite = guilde
+    ? `Tape \`/guilde rejoindre\` pour rejoindre **${guilde.nom}**.`
+    : "Ce serveur n'a pas encore de guilde : un administrateur peut la créer avec `/guilde creer`.";
+
+  return {
+    type: 4,
+    data: {
+      content: `🛡️ Bienvenue **${pseudo}** ! Personnage créé : ${arme1} + ${arme2}, **${formaterNombre(cp)} CP**.\n${suite}`,
+      allowed_mentions: { parse: [] }
+    }
+  };
+}
+
+// /guilde creer | rejoindre | quitter | info
+async function commandeGuilde(interaction, env) {
+  const sous = interaction.data.options?.[0];
+  const serveurId = interaction.guild_id;
+  const guilde = await trouverGuildeServeur(env, serveurId);
+
+  if (sous?.name === 'info') {
+    if (!guilde) return reponse("Ce serveur n'a pas encore de guilde. Un administrateur peut la créer avec `/guilde creer`.", true);
+    return { type: 4, data: { embeds: [await embedGuilde(env, guilde)], allowed_mentions: { parse: [] } } };
+  }
+
+  const profil = await trouverProfil(env, idAuteur(interaction));
+  if (!profil?.personnage) {
+    return reponse("Inscris-toi d'abord avec `/inscription`.", true);
+  }
+
+  if (sous?.name === 'creer') {
+    const permissions = BigInt(interaction.member?.permissions ?? '0');
+    if ((permissions & (PERM_ADMIN | PERM_GERER_SERVEUR)) === 0n) {
+      return reponse('Seuls les administrateurs du serveur peuvent créer la guilde.', true);
+    }
+    if (guilde) return reponse(`Ce serveur a déjà une guilde : **${guilde.nom}**.`, true);
+    if (profil.membre) return reponse(`Tu fais déjà partie de **${profil.membre.nom}**. Quitte-la d'abord avec \`/guilde quitter\`.`, true);
+
+    const nom = sous.options?.find((o) => o.name === 'nom')?.value?.trim() ?? '';
+    if (nom.length < 2 || nom.length > 40) return reponse('Le nom doit faire entre 2 et 40 caractères.', true);
+
+    const lignes = await supabase(env, 'guildes', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ nom, discord_guild_id: serveurId })
+    });
+    await ajouterMembre(env, profil.id, lignes[0].id, 'chef');
+
+    return {
+      type: 4,
+      data: {
+        content: `🏰 La guilde **${nom}** est créée ! Tu en es le chef.\nLes membres peuvent la rejoindre avec \`/guilde rejoindre\`.`,
+        allowed_mentions: { parse: [] }
+      }
+    };
+  }
+
+  if (sous?.name === 'rejoindre') {
+    if (!guilde) return reponse("Ce serveur n'a pas encore de guilde. Un administrateur peut la créer avec `/guilde creer`.", true);
+    if (profil.membre?.guilde_id === guilde.id) return reponse(`Tu fais déjà partie de **${guilde.nom}**.`, true);
+    if (profil.membre) return reponse(`Tu fais déjà partie de **${profil.membre.nom}**. Quitte-la d'abord avec \`/guilde quitter\`.`, true);
+
+    await ajouterMembre(env, profil.id, guilde.id, 'membre');
+    return {
+      type: 4,
+      data: {
+        content: `⚔️ **${profil.personnage.pseudo_jeu}** rejoint **${guilde.nom}** ! (${formaterNombre(profil.personnage.cp)} CP)`,
+        allowed_mentions: { parse: [] }
+      }
+    };
+  }
+
+  if (sous?.name === 'quitter') {
+    if (!profil.membre) return reponse("Tu ne fais partie d'aucune guilde.", true);
+    if (profil.membre.role === 'chef') {
+      return reponse("Le chef ne peut pas quitter sa guilde pour l'instant (la passation de chef arrivera bientôt).", true);
+    }
+    await supabase(env, `membres?profil_id=eq.${profil.id}`, {
+      method: 'DELETE',
+      headers: { Prefer: 'return=minimal' }
+    });
+    return reponse(`Tu as quitté **${profil.membre.nom}**.`, true);
+  }
+
+  return reponse('Sous-commande inconnue.', true);
+}
+
+async function embedGuilde(env, guilde) {
+  const membres = await supabase(
+    env,
+    `membres?guilde_id=eq.${guilde.id}&select=role,profiles(pseudo_discord,personnages(pseudo_jeu,cp))`
+  );
+  const persos = membres.map((m) => {
+    const p = m.profiles?.personnages;
+    return { role: m.role, perso: Array.isArray(p) ? p[0] : p };
+  });
+  const chef = persos.find((m) => m.role === 'chef')?.perso?.pseudo_jeu ?? 'inconnu';
+  const cps = persos.map((m) => m.perso?.cp).filter((cp) => Number.isInteger(cp));
+  const moyenne = cps.length ? Math.round(cps.reduce((a, b) => a + b, 0) / cps.length) : 0;
+
+  return {
+    title: `🏰 ${guilde.nom}`,
+    color: COULEUR_OR,
+    fields: [
+      { name: 'Chef', value: chef, inline: true },
+      { name: 'Membres', value: String(membres.length), inline: true },
+      { name: 'CP moyen', value: formaterNombre(moyenne), inline: true }
+    ],
+    footer: { text: 'Aegis and Oath' }
+  };
+}
+
 // ---------- Supabase ----------
 
 async function supabase(env, chemin, options = {}) {
@@ -169,8 +372,9 @@ async function supabase(env, chemin, options = {}) {
       ...(options.headers || {})
     }
   });
-  if (!r.ok) throw new Error(`Supabase ${r.status} : ${await r.text()}`);
-  return r.status === 204 ? null : r.json();
+  const texte = await r.text();
+  if (!r.ok) throw new Error(`Supabase ${r.status} : ${texte}`);
+  return texte ? JSON.parse(texte) : null; // vide avec Prefer: return=minimal
 }
 
 // Retrouve un profil (et son personnage) à partir de l'identifiant Discord
@@ -178,13 +382,35 @@ async function trouverProfil(env, discordId) {
   const lignes = await supabase(
     env,
     `profiles?discord_id=eq.${encodeURIComponent(discordId)}` +
-      '&select=id,pseudo_discord,personnages(pseudo_jeu,arme_1,arme_2,cp,updated_at)'
+      '&select=id,pseudo_discord,personnages(pseudo_jeu,arme_1,arme_2,cp,updated_at),' +
+      'membres(guilde_id,role,guildes(nom))'
   );
   const profil = lignes[0];
   if (!profil) return null;
-  const p = profil.personnages;
-  profil.personnage = Array.isArray(p) ? (p[0] ?? null) : (p ?? null);
+  profil.personnage = premier(profil.personnages);
+  const m = premier(profil.membres);
+  profil.membre = m ? { guilde_id: m.guilde_id, role: m.role, nom: m.guildes?.nom ?? 'ta guilde' } : null;
   return profil;
+}
+
+// La guilde liée à un serveur Discord (ou null)
+async function trouverGuildeServeur(env, serveurId) {
+  if (!serveurId) return null;
+  const lignes = await supabase(env, `guildes?discord_guild_id=eq.${encodeURIComponent(serveurId)}&select=id,nom`);
+  return lignes[0] ?? null;
+}
+
+async function ajouterMembre(env, profilId, guildeId, role) {
+  await supabase(env, 'membres', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ profil_id: profilId, guilde_id: guildeId, role })
+  });
+}
+
+// PostgREST renvoie un objet ou un tableau selon la relation : on garde le premier élément
+function premier(valeur) {
+  return Array.isArray(valeur) ? (valeur[0] ?? null) : (valeur ?? null);
 }
 
 // ---------- Enregistrement des commandes (à ouvrir une fois dans le navigateur) ----------
@@ -242,6 +468,10 @@ function hexVersOctets(hex) {
     octets[i] = parseInt(hex.substr(i * 2, 2), 16);
   }
   return octets;
+}
+
+function option(interaction, nom) {
+  return interaction.data.options?.find((o) => o.name === nom)?.value;
 }
 
 function idAuteur(interaction) {
