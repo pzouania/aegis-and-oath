@@ -12,6 +12,12 @@ const ARMES = [
   'Bâton', 'Baguette', 'Lance', 'Orbe', 'Gantelet'
 ];
 const CHOIX_ARMES = ARMES.map((a) => ({ name: a, value: a }));
+const EPEE_BOUCLIER = 'Épée et bouclier';
+
+// Classes (Épée et bouclier = Tank obligatoire)
+const CLASSES = ['Tank', 'DPS', 'Heal'];
+const CHOIX_CLASSES = CLASSES.map((c) => ({ name: c, value: c }));
+const ICONES_CLASSES = { Tank: '🛡️', Heal: '💚', DPS: '⚔️' };
 
 // Permissions Discord qui autorisent à créer la guilde du serveur
 const PERM_ADMIN = 0x8n;
@@ -28,6 +34,7 @@ const COMMANDES = [
       { type: 3, name: 'pseudo', description: 'Ton pseudo en jeu', required: true, min_length: 2, max_length: 32 },
       { type: 3, name: 'arme1', description: 'Ta première arme', required: true, choices: CHOIX_ARMES },
       { type: 3, name: 'arme2', description: 'Ta deuxième arme', required: true, choices: CHOIX_ARMES },
+      { type: 3, name: 'classe', description: 'Ta classe (Tank obligatoire avec Épée et bouclier)', required: true, choices: CHOIX_CLASSES },
       { type: 4, name: 'cp', description: 'Ton Combat Power', required: true, min_value: 0, max_value: 100000 }
     ]
   },
@@ -51,11 +58,11 @@ const COMMANDES = [
   },
   {
     name: 'roster',
-    description: 'Affiche le classement de la guilde par CP',
+    description: 'Affiche le roster de la guilde par classe',
     type: 1,
     contexts: [0],
     options: [
-      { type: 3, name: 'arme', description: 'Filtrer par arme', required: false, choices: CHOIX_ARMES }
+      { type: 3, name: 'classe', description: 'Afficher une seule classe', required: false, choices: CHOIX_CLASSES }
     ]
   },
   {
@@ -178,6 +185,7 @@ async function commandeProfil(interaction, env) {
         title: `🛡️ ${perso.pseudo_jeu}`,
         color: COULEUR_OR,
         fields: [
+          { name: 'Classe', value: perso.classe ? `${ICONES_CLASSES[perso.classe]} ${perso.classe}` : 'À définir', inline: true },
           { name: 'Armes', value: armes, inline: true },
           { name: 'Combat Power', value: `**${formaterNombre(perso.cp)}**`, inline: true },
           { name: 'Mis à jour', value: `<t:${maj}:R>`, inline: true }
@@ -233,6 +241,9 @@ async function commandeInscription(interaction, env) {
   const arme1 = option(interaction, 'arme1');
   const arme2 = option(interaction, 'arme2');
   const cp = option(interaction, 'cp');
+  const classeChoisie = option(interaction, 'classe');
+  const forcee = arme1 === EPEE_BOUCLIER || arme2 === EPEE_BOUCLIER;
+  const classe = forcee ? 'Tank' : classeChoisie;
 
   if (pseudo.length < 2 || pseudo.length > 32) {
     return reponse('Le pseudo doit faire entre 2 et 32 caractères.', true);
@@ -242,6 +253,9 @@ async function commandeInscription(interaction, env) {
   }
   if (arme1 === arme2) {
     return reponse('Tes deux armes doivent être différentes.', true);
+  }
+  if (!CLASSES.includes(classe)) {
+    return reponse('Choisis ta classe : Tank, DPS ou Heal.', true);
   }
   if (!Number.isInteger(cp) || cp < 0 || cp > 100000) {
     return reponse('Le CP doit être un nombre entier entre 0 et 100 000.', true);
@@ -272,7 +286,7 @@ async function commandeInscription(interaction, env) {
   await supabase(env, 'personnages', {
     method: 'POST',
     headers: { Prefer: 'return=minimal' },
-    body: JSON.stringify({ user_id: profil.id, pseudo_jeu: pseudo, arme_1: arme1, arme_2: arme2, cp })
+    body: JSON.stringify({ user_id: profil.id, pseudo_jeu: pseudo, arme_1: arme1, arme_2: arme2, classe, cp })
   });
 
   const guilde = await trouverGuildeServeur(env, interaction.guild_id);
@@ -283,7 +297,10 @@ async function commandeInscription(interaction, env) {
   return {
     type: 4,
     data: {
-      content: `🛡️ Bienvenue **${pseudo}** ! Personnage créé : ${arme1} + ${arme2}, **${formaterNombre(cp)} CP**.\n${suite}`,
+      content:
+        `🛡️ Bienvenue **${pseudo}** ! Personnage créé : ${ICONES_CLASSES[classe]} **${classe}**, ${arme1} + ${arme2}, **${formaterNombre(cp)} CP**.\n` +
+        (forcee && classeChoisie !== 'Tank' ? '_Avec Épée et bouclier, ta classe a été mise sur Tank._\n' : '') +
+        suite,
       allowed_mentions: { parse: [] }
     }
   };
@@ -485,46 +502,56 @@ async function changerRole(interaction, env, sous, guilde, profil) {
   };
 }
 
-// /roster [arme] : top 15 de la guilde du serveur par CP
+// /roster [classe] : membres de la guilde du serveur, regroupés par classe et triés par CP
 async function commandeRoster(interaction, env) {
   const guilde = await trouverGuildeServeur(env, interaction.guild_id);
   if (!guilde) return reponse("Ce serveur n'a pas encore de guilde. Un administrateur peut la créer avec `/guilde creer`.", true);
 
-  const arme = option(interaction, 'arme');
+  const filtre = option(interaction, 'classe');
   const membres = await supabase(
     env,
-    `membres?guilde_id=eq.${guilde.id}&select=role,profiles(pseudo_discord,personnages(pseudo_jeu,arme_1,arme_2,cp))`
+    `membres?guilde_id=eq.${guilde.id}&select=role,profiles(pseudo_discord,personnages(pseudo_jeu,arme_1,arme_2,classe,cp))`
   );
 
   const liste = membres
     .map((m) => ({ role: m.role, perso: premier(premier(m.profiles)?.personnages) }))
     .filter((m) => m.perso)
-    .filter((m) => !arme || m.perso.arme_1 === arme || m.perso.arme_2 === arme)
     .sort((a, b) => b.perso.cp - a.perso.cp);
 
-  if (!liste.length) {
-    return reponse(arme ? `Aucun membre de **${guilde.nom}** ne joue ${arme}.` : `**${guilde.nom}** n'a encore aucun membre.`, true);
-  }
+  if (!liste.length) return reponse(`**${guilde.nom}** n'a encore aucun membre.`, true);
 
-  const MEDAILLES = ['🥇', '🥈', '🥉'];
-  const ICONES = { chef: ' 👑', officier: ' 🎖️', membre: '' };
-  const lignes = liste.slice(0, 15).map((m, i) => {
-    const rang = MEDAILLES[i] ?? `**${i + 1}.**`;
+  const ICONES_ROLES = { chef: ' 👑', officier: ' 🎖️', membre: '' };
+  const ligne = (m) => {
     const armes = [m.perso.arme_1, m.perso.arme_2].filter(Boolean).join(' + ');
-    return `${rang} **${m.perso.pseudo_jeu}**${ICONES[m.role] ?? ''} — ${formaterNombre(m.perso.cp)} CP · ${armes}`;
+    return `**${m.perso.pseudo_jeu}**${ICONES_ROLES[m.role] ?? ''} — ${formaterNombre(m.perso.cp)} CP · ${armes}`;
+  };
+
+  const classesAffichees = filtre ? [filtre] : ['Tank', 'Heal', 'DPS'];
+  const fields = classesAffichees.map((classe) => {
+    const groupe = liste.filter((m) => m.perso.classe === classe);
+    const lignes = groupe.slice(0, 12).map(ligne);
+    if (groupe.length > 12) lignes.push(`… et ${groupe.length - 12} autres`);
+    return {
+      name: `${ICONES_CLASSES[classe]} ${classe} — ${groupe.length}`,
+      value: lignes.join('\n') || '_Personne_'
+    };
   });
 
+  const sansClasse = liste.filter((m) => !CLASSES.includes(m.perso.classe));
+  if (!filtre && sansClasse.length) {
+    fields.push({ name: `❔ Classe à définir — ${sansClasse.length}`, value: sansClasse.slice(0, 12).map(ligne).join('\n') });
+  }
+
   const moyenne = Math.round(liste.reduce((t, m) => t + m.perso.cp, 0) / liste.length);
-  const suite = liste.length > 15 ? `\n… et ${liste.length - 15} autres. Roster complet sur ${SITE}` : '';
 
   return {
     type: 4,
     data: {
       embeds: [{
-        title: `🏰 ${guilde.nom} — Roster${arme ? ` (${arme})` : ''}`,
-        description: lignes.join('\n') + suite,
+        title: `🏰 ${guilde.nom} — Roster${filtre ? ` (${filtre})` : ''}`,
         color: COULEUR_OR,
-        footer: { text: `${liste.length} membre(s) · CP moyen ${formaterNombre(moyenne)} · Aegis and Oath` }
+        fields,
+        footer: { text: `${liste.length} membre(s) · CP moyen ${formaterNombre(moyenne)} · Roster complet sur le site` }
       }],
       allowed_mentions: { parse: [] }
     }
@@ -534,7 +561,7 @@ async function commandeRoster(interaction, env) {
 async function embedGuilde(env, guilde) {
   const membres = await supabase(
     env,
-    `membres?guilde_id=eq.${guilde.id}&select=role,profiles(pseudo_discord,personnages(pseudo_jeu,cp))`
+    `membres?guilde_id=eq.${guilde.id}&select=role,profiles(pseudo_discord,personnages(pseudo_jeu,classe,cp))`
   );
   const persos = membres.map((m) => {
     const p = m.profiles?.personnages;
@@ -550,7 +577,13 @@ async function embedGuilde(env, guilde) {
     fields: [
       { name: 'Chef', value: chef, inline: true },
       { name: 'Membres', value: String(membres.length), inline: true },
-      { name: 'CP moyen', value: formaterNombre(moyenne), inline: true }
+      { name: 'CP moyen', value: formaterNombre(moyenne), inline: true },
+      {
+        name: 'Composition',
+        value: ['Tank', 'Heal', 'DPS']
+          .map((c) => `${ICONES_CLASSES[c]} ${persos.filter((m) => m.perso?.classe === c).length} ${c}`)
+          .join(' · ')
+      }
     ],
     footer: { text: 'Aegis and Oath' }
   };
@@ -577,7 +610,7 @@ async function trouverProfil(env, discordId) {
   const lignes = await supabase(
     env,
     `profiles?discord_id=eq.${encodeURIComponent(discordId)}` +
-      '&select=id,pseudo_discord,personnages(pseudo_jeu,arme_1,arme_2,cp,updated_at),' +
+      '&select=id,pseudo_discord,personnages(pseudo_jeu,arme_1,arme_2,classe,cp,updated_at),' +
       'membres(guilde_id,role,guildes(nom))'
   );
   const profil = lignes[0];
