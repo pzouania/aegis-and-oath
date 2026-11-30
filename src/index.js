@@ -62,6 +62,14 @@ const COMMANDES = [
         ]
       },
       { type: 1, name: 'rejoindre', description: 'Rejoins la guilde de ce serveur' },
+      {
+        type: 1, name: 'ajouter', description: 'Ajoute un joueur à la guilde (chef, officiers, admins)',
+        options: [{ type: 6, name: 'membre', description: 'Le joueur à ajouter', required: true }]
+      },
+      {
+        type: 1, name: 'exclure', description: 'Exclut un membre de la guilde (chef, officiers, admins)',
+        options: [{ type: 6, name: 'membre', description: 'Le membre à exclure', required: true }]
+      },
       { type: 1, name: 'quitter', description: 'Quitte ta guilde' },
       { type: 1, name: 'info', description: 'Affiche les infos de la guilde du serveur' }
     ]
@@ -275,6 +283,11 @@ async function commandeGuilde(interaction, env) {
   }
 
   const profil = await trouverProfil(env, idAuteur(interaction));
+
+  if (sous?.name === 'ajouter' || sous?.name === 'exclure') {
+    return gererMembre(interaction, env, sous, guilde, profil);
+  }
+
   if (!profil?.personnage) {
     return reponse("Inscris-toi d'abord avec `/inscription`.", true);
   }
@@ -334,6 +347,75 @@ async function commandeGuilde(interaction, env) {
   }
 
   return reponse('Sous-commande inconnue.', true);
+}
+
+// /guilde ajouter membre | /guilde exclure membre
+async function gererMembre(interaction, env, sous, guilde, profil) {
+  if (!guilde) return reponse("Ce serveur n'a pas encore de guilde. Un administrateur peut la créer avec `/guilde creer`.", true);
+
+  // Qui a le droit : chef ou officier de cette guilde, ou administrateur du serveur Discord
+  const rang = profil?.membre?.guilde_id === guilde.id ? profil.membre.role : null;
+  const permissions = BigInt(interaction.member?.permissions ?? '0');
+  const adminServeur = (permissions & (PERM_ADMIN | PERM_GERER_SERVEUR)) !== 0n;
+  if (rang !== 'chef' && rang !== 'officier' && !adminServeur) {
+    return reponse('Seuls le chef, les officiers et les administrateurs du serveur peuvent faire ça.', true);
+  }
+
+  const cibleId = sous.options?.find((o) => o.name === 'membre')?.value;
+  if (cibleId === idAuteur(interaction)) {
+    return reponse(
+      sous.name === 'ajouter' ? 'Pour toi-même, utilise `/guilde rejoindre`.' : 'Pour toi-même, utilise `/guilde quitter`.',
+      true
+    );
+  }
+
+  const cible = await trouverProfil(env, cibleId);
+  const auteur = profil?.personnage?.pseudo_jeu ?? 'un administrateur';
+
+  if (sous.name === 'ajouter') {
+    if (!cible?.personnage) {
+      return reponse(`<@${cibleId}> n'est pas encore inscrit : il doit d'abord utiliser \`/inscription\`.`, true);
+    }
+    if (cible.membre?.guilde_id === guilde.id) {
+      return reponse(`**${cible.personnage.pseudo_jeu}** fait déjà partie de **${guilde.nom}**.`, true);
+    }
+    if (cible.membre) {
+      return reponse(`**${cible.personnage.pseudo_jeu}** fait déjà partie de **${cible.membre.nom}**.`, true);
+    }
+
+    await ajouterMembre(env, cible.id, guilde.id, 'membre');
+    return {
+      type: 4,
+      data: {
+        content: `🛡️ **${cible.personnage.pseudo_jeu}** a été ajouté à **${guilde.nom}** par ${auteur}. (${formaterNombre(cible.personnage.cp)} CP)`,
+        allowed_mentions: { parse: [] }
+      }
+    };
+  }
+
+  // Exclusion
+  if (!cible || cible.membre?.guilde_id !== guilde.id) {
+    return reponse(`<@${cibleId}> ne fait pas partie de **${guilde.nom}**.`, true);
+  }
+  if (cible.membre.role === 'chef') {
+    return reponse('Le chef ne peut pas être exclu.', true);
+  }
+  if (cible.membre.role === 'officier' && rang !== 'chef' && !adminServeur) {
+    return reponse('Seul le chef peut exclure un officier.', true);
+  }
+
+  await supabase(env, `membres?profil_id=eq.${cible.id}`, {
+    method: 'DELETE',
+    headers: { Prefer: 'return=minimal' }
+  });
+  const nomCible = cible.personnage?.pseudo_jeu ?? cible.pseudo_discord ?? 'Ce membre';
+  return {
+    type: 4,
+    data: {
+      content: `🚪 **${nomCible}** a été exclu de **${guilde.nom}** par ${auteur}.`,
+      allowed_mentions: { parse: [] }
+    }
+  };
 }
 
 async function embedGuilde(env, guilde) {
@@ -479,7 +561,7 @@ function idAuteur(interaction) {
 }
 
 function reponse(texte, privee = false) {
-  return { type: 4, data: { content: texte, flags: privee ? 64 : 0 } };
+  return { type: 4, data: { content: texte, flags: privee ? 64 : 0, allowed_mentions: { parse: [] } } };
 }
 
 function formaterNombre(n) {
