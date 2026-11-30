@@ -3,7 +3,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 // Adresse du projet et clé publique (Publishable key) de Supabase.
 // Cette clé peut être dans le code : ce sont les règles RLS qui protègent les données.
 const SUPABASE_URL = 'https://rfngifdockexdhjkoees.supabase.co';
-const SUPABASE_KEY = 'COLLE_ICI_TA_CLE';
+const SUPABASE_KEY = 'sb_publishable_wtA02qcbhrT6s7aC71o0GA_GTFG86My';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
