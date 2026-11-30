@@ -8,7 +8,6 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 24px;
   padding: 24px;
   font-family: 'Inter', system-ui, sans-serif;
@@ -19,6 +18,7 @@ body {
 .carte {
   width: 100%;
   max-width: 480px;
+  margin: auto 0; /* centrée verticalement sur la page de connexion */
   padding: 40px 32px;
   text-align: center;
   background: rgba(10, 22, 48, 0.75);
@@ -87,6 +87,83 @@ body {
   font-size: 18px;
 }
 .profil img { border-radius: 50%; border: 2px solid #F2D27E; }
+
+/* Application : barre du haut et onglets */
+.application {
+  width: 100%;
+  max-width: 960px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.barre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  background: rgba(10, 22, 48, 0.75);
+  border: 1px solid rgba(242, 210, 126, 0.35);
+  border-radius: 14px;
+}
+.barre-marque { display: flex; align-items: center; gap: 10px; }
+.barre-marque img { filter: drop-shadow(0 0 10px rgba(70, 150, 255, 0.4)); }
+.barre-titre {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  background: linear-gradient(180deg, #FFF4CF 0%, #F2D27E 40%, #B8862B 65%, #F6D98A 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.barre-profil { display: flex; align-items: center; gap: 10px; }
+.barre-profil img { border-radius: 50%; border: 2px solid #F2D27E; }
+
+.btn-petit {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid #F2D27E;
+  border-radius: 8px;
+  background: transparent;
+  color: #F2D27E;
+  font: 600 14px 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+}
+.btn-petit:hover { background: rgba(242, 210, 126, 0.1); }
+
+.onglets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px;
+  background: rgba(10, 22, 48, 0.75);
+  border: 1px solid rgba(180, 204, 235, 0.2);
+  border-radius: 12px;
+}
+.onglet {
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #B4CCEB;
+  font: 600 15px 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+}
+.onglet:hover { color: #F2D27E; background: rgba(242, 210, 126, 0.06); }
+.onglet[aria-selected="true"] {
+  border-color: #F2D27E;
+  background: rgba(242, 210, 126, 0.15);
+  color: #F2D27E;
+}
+.onglet:focus-visible,
+.panneau:focus-visible { outline: 2px solid #4FA3FF; outline-offset: 2px; }
+
+#onglet-perso .formulaire { max-width: 480px; margin: 0 auto; border: none; background: none; padding: 0; }
 
 /* Formulaire « Mon personnage » */
 .formulaire {
@@ -171,7 +248,6 @@ body {
 /* Roster */
 .panneau {
   width: 100%;
-  max-width: 960px;
   padding: 28px 24px;
   background: rgba(10, 22, 48, 0.75);
   border: 1px solid rgba(242, 210, 126, 0.35);
@@ -322,8 +398,16 @@ body {
   .ligne { grid-template-columns: 1fr; }
 }
 
+@media (max-width: 560px) {
+  body { padding: 12px; }
+  .onglet { font-size: 13px; padding: 8px 4px; }
+  .barre-titre { font-size: 18px; }
+}
+
 .erreur {
-  margin: 20px 0 0;
+  width: 100%;
+  max-width: 960px;
+  margin: 0;
   padding: 10px;
   border-radius: 8px;
   background: rgba(224, 70, 78, 0.15);

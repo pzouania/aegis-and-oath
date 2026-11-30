@@ -39,7 +39,6 @@ const zoneSucces = document.getElementById('succes');
 const zoneMaj = document.getElementById('maj');
 
 // Roster
-const vueRoster = document.getElementById('vue-roster');
 const rosterVide = document.getElementById('roster-vide');
 const rosterContenu = document.getElementById('roster-contenu');
 const rosterLignes = document.getElementById('roster-lignes');
@@ -48,7 +47,7 @@ const filtreRecherche = document.getElementById('filtre-recherche');
 const filtreClasse = document.getElementById('filtre-classe');
 
 // Événements
-const vueEvenements = document.getElementById('vue-evenements');
+const evenementsSansGuilde = document.getElementById('evenements-sans-guilde');
 const listeEvenements = document.getElementById('evenements-liste');
 const evenementsVide = document.getElementById('evenements-vide');
 const ICONES_CLASSES = { Tank: '🛡️', Heal: '💚', DPS: '⚔️' };
@@ -74,6 +73,34 @@ let utilisateurId = null; // identifiant du compte du site
 let profilId = null;      // identifiant du profil (lié à Discord)
 
 remplirArmes();
+
+// ---------- Onglets ----------
+const ONGLETS = ['perso', 'evenements', 'roster'];
+const boutonsOnglets = [...document.querySelectorAll('[role="tab"]')];
+
+function ouvrirOnglet(nom, focus = false) {
+  if (!ONGLETS.includes(nom)) nom = 'perso';
+  for (const bouton of boutonsOnglets) {
+    const actif = bouton.dataset.onglet === nom;
+    bouton.setAttribute('aria-selected', String(actif));
+    bouton.tabIndex = actif ? 0 : -1;
+    document.getElementById('onglet-' + bouton.dataset.onglet).hidden = !actif;
+    if (actif && focus) bouton.focus();
+  }
+  if (location.hash !== '#' + nom) history.replaceState(null, '', '#' + nom);
+}
+
+for (const bouton of boutonsOnglets) {
+  bouton.addEventListener('click', () => ouvrirOnglet(bouton.dataset.onglet));
+  // Navigation au clavier : flèches gauche / droite
+  bouton.addEventListener('keydown', (event) => {
+    const i = ONGLETS.indexOf(bouton.dataset.onglet);
+    if (event.key === 'ArrowRight') ouvrirOnglet(ONGLETS[(i + 1) % ONGLETS.length], true);
+    if (event.key === 'ArrowLeft') ouvrirOnglet(ONGLETS[(i + ONGLETS.length - 1) % ONGLETS.length], true);
+  });
+}
+window.addEventListener('hashchange', () => ouvrirOnglet(location.hash.slice(1)));
+ouvrirOnglet(location.hash.slice(1));
 
 champArme1.addEventListener('change', appliquerClasseForcee);
 champArme2.addEventListener('change', appliquerClasseForcee);
@@ -122,8 +149,6 @@ async function afficher(session) {
     zoneErreur.hidden = true;
     vueConnexion.hidden = false;
     vueAccueil.hidden = true;
-    vueRoster.hidden = true;
-    vueEvenements.hidden = true;
     membresRoster = [];
     return;
   }
@@ -272,11 +297,13 @@ async function chargerRoster() {
     return;
   }
 
-  vueRoster.hidden = false;
   if (!data.length) {
+    // Pas de guilde : messages d'aide dans les onglets Roster et Événements
     rosterVide.hidden = false;
     rosterContenu.hidden = true;
-    vueEvenements.hidden = true;
+    evenementsSansGuilde.hidden = false;
+    evenementsVide.hidden = true;
+    listeEvenements.replaceChildren();
     return;
   }
 
@@ -397,7 +424,7 @@ async function chargerEvenements() {
     return;
   }
 
-  vueEvenements.hidden = false;
+  evenementsSansGuilde.hidden = true;
   evenementsVide.hidden = data.length > 0;
   listeEvenements.replaceChildren(...data.map(carteEvenement));
 }

@@ -10,21 +10,36 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main class="carte">
+  <!-- Page de connexion -->
+  <main id="vue-connexion" class="carte" hidden>
     <img src="logo.png" alt="" class="logo" width="120" height="120">
     <h1 class="titre">Aegis &amp; Oath</h1>
     <p class="devise">Le QG de votre guilde</p>
+    <button id="btn-discord" class="btn btn-discord" type="button">Se connecter avec Discord</button>
+  </main>
 
-    <section id="vue-connexion" hidden>
-      <button id="btn-discord" class="btn btn-discord" type="button">Se connecter avec Discord</button>
-    </section>
-
-    <section id="vue-accueil" hidden>
-      <div class="profil">
-        <img id="avatar" alt="" width="56" height="56" hidden>
-        <p>Bienvenue, <strong id="pseudo"></strong></p>
+  <!-- Application (une fois connecté) -->
+  <div id="vue-accueil" class="application" hidden>
+    <header class="barre">
+      <div class="barre-marque">
+        <img src="logo.png" alt="" width="44" height="44">
+        <span class="barre-titre">Aegis &amp; Oath</span>
       </div>
+      <div class="barre-profil">
+        <img id="avatar" alt="" width="36" height="36" hidden>
+        <strong id="pseudo"></strong>
+        <button id="btn-deconnexion" class="btn-petit" type="button">Se déconnecter</button>
+      </div>
+    </header>
 
+    <nav class="onglets" role="tablist" aria-label="Sections">
+      <button class="onglet" type="button" role="tab" id="tab-perso" aria-controls="onglet-perso" data-onglet="perso">🛡️ Personnage</button>
+      <button class="onglet" type="button" role="tab" id="tab-evenements" aria-controls="onglet-evenements" data-onglet="evenements">📅 Événements</button>
+      <button class="onglet" type="button" role="tab" id="tab-roster" aria-controls="onglet-roster" data-onglet="roster">🏰 Roster</button>
+    </nav>
+
+    <!-- Onglet : Mon personnage -->
+    <section id="onglet-perso" class="panneau" role="tabpanel" aria-labelledby="tab-perso" tabindex="0">
       <form id="form-perso" class="formulaire" novalidate>
         <h2 class="sous-titre">Mon personnage</h2>
 
@@ -59,73 +74,77 @@
         <p id="succes" class="succes" role="status" hidden>Personnage enregistré.</p>
         <p id="maj" class="maj" hidden></p>
       </form>
-
-      <button id="btn-deconnexion" class="btn btn-secondaire" type="button">Se déconnecter</button>
     </section>
 
-    <p id="erreur" class="erreur" role="alert" hidden></p>
-  </main>
+    <!-- Onglet : Événements -->
+    <section id="onglet-evenements" class="panneau" role="tabpanel" aria-labelledby="tab-evenements" tabindex="0" hidden>
+      <h2 class="sous-titre">Prochains événements</h2>
+      <p id="evenements-sans-guilde" class="roster-vide" hidden>
+        Tu ne fais partie d'aucune guilde pour l'instant.<br>
+        Sur le serveur Discord de ta guilde, tape <code>/guilde rejoindre</code>.
+      </p>
+      <p id="evenements-vide" class="roster-vide" hidden>
+        Aucun événement à venir.<br>
+        Les officiers peuvent en créer sur Discord avec <code>/event creer</code>.
+      </p>
+      <div id="evenements-liste" class="evenements"></div>
+    </section>
 
-  <section id="vue-evenements" class="panneau" hidden>
-    <h2 class="sous-titre">Prochains événements</h2>
-    <p id="evenements-vide" class="roster-vide" hidden>
-      Aucun événement à venir.<br>
-      Les officiers peuvent en créer sur Discord avec <code>/event creer</code>.
-    </p>
-    <div id="evenements-liste" class="evenements"></div>
-  </section>
+    <!-- Onglet : Roster -->
+    <section id="onglet-roster" class="panneau" role="tabpanel" aria-labelledby="tab-roster" tabindex="0" hidden>
+      <p id="roster-vide" class="roster-vide" hidden>
+        Tu ne fais partie d'aucune guilde pour l'instant.<br>
+        Sur le serveur Discord de ta guilde, tape <code>/guilde rejoindre</code>.
+      </p>
 
-  <section id="vue-roster" class="panneau" hidden>
-    <p id="roster-vide" class="roster-vide" hidden>
-      Tu ne fais partie d'aucune guilde pour l'instant.<br>
-      Sur le serveur Discord de ta guilde, tape <code>/guilde rejoindre</code>.
-    </p>
+      <div id="roster-contenu" hidden>
+        <h2 class="sous-titre">Roster — <span id="nom-guilde"></span></h2>
 
-    <div id="roster-contenu" hidden>
-      <h2 class="sous-titre">Roster — <span id="nom-guilde"></span></h2>
-
-      <div class="stats">
-        <div class="stat"><span class="stat-valeur" id="stat-membres">0</span><span class="stat-label">Membres</span></div>
-        <div class="stat"><span class="stat-valeur" id="stat-moyenne">0</span><span class="stat-label">CP moyen</span></div>
-        <div class="stat"><span class="stat-valeur" id="stat-tank">0</span><span class="stat-label">🛡️ Tanks</span></div>
-        <div class="stat"><span class="stat-valeur" id="stat-heal">0</span><span class="stat-label">💚 Heals</span></div>
-        <div class="stat"><span class="stat-valeur" id="stat-dps">0</span><span class="stat-label">⚔️ DPS</span></div>
-      </div>
-
-      <div class="filtres">
-        <div>
-          <label for="filtre-recherche">Rechercher</label>
-          <input id="filtre-recherche" type="search" placeholder="Pseudo…" autocomplete="off">
+        <div class="stats">
+          <div class="stat"><span class="stat-valeur" id="stat-membres">0</span><span class="stat-label">Membres</span></div>
+          <div class="stat"><span class="stat-valeur" id="stat-moyenne">0</span><span class="stat-label">CP moyen</span></div>
+          <div class="stat"><span class="stat-valeur" id="stat-tank">0</span><span class="stat-label">🛡️ Tanks</span></div>
+          <div class="stat"><span class="stat-valeur" id="stat-heal">0</span><span class="stat-label">💚 Heals</span></div>
+          <div class="stat"><span class="stat-valeur" id="stat-dps">0</span><span class="stat-label">⚔️ DPS</span></div>
         </div>
-        <div>
-          <label for="filtre-classe">Classe</label>
-          <select id="filtre-classe">
-            <option value="">Toutes</option>
-            <option value="Tank">Tank</option>
-            <option value="Heal">Heal</option>
-            <option value="DPS">DPS</option>
-          </select>
-        </div>
-      </div>
 
-      <div class="tableau-conteneur">
-        <table class="tableau">
-          <thead>
-            <tr>
-              <th scope="col" aria-sort="none"><button type="button" data-tri="pseudo">Pseudo</button></th>
-              <th scope="col" aria-sort="ascending"><button type="button" data-tri="classe">Classe</button></th>
-              <th scope="col">Armes</th>
-              <th scope="col" aria-sort="none"><button type="button" data-tri="cp">CP</button></th>
-              <th scope="col" aria-sort="none"><button type="button" data-tri="role">Rôle</button></th>
-              <th scope="col" aria-sort="none"><button type="button" data-tri="maj">Mis à jour</button></th>
-            </tr>
-          </thead>
-          <tbody id="roster-lignes"></tbody>
-        </table>
+        <div class="filtres">
+          <div>
+            <label for="filtre-recherche">Rechercher</label>
+            <input id="filtre-recherche" type="search" placeholder="Pseudo…" autocomplete="off">
+          </div>
+          <div>
+            <label for="filtre-classe">Classe</label>
+            <select id="filtre-classe">
+              <option value="">Toutes</option>
+              <option value="Tank">Tank</option>
+              <option value="Heal">Heal</option>
+              <option value="DPS">DPS</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="tableau-conteneur">
+          <table class="tableau">
+            <thead>
+              <tr>
+                <th scope="col" aria-sort="none"><button type="button" data-tri="pseudo">Pseudo</button></th>
+                <th scope="col" aria-sort="ascending"><button type="button" data-tri="classe">Classe</button></th>
+                <th scope="col">Armes</th>
+                <th scope="col" aria-sort="none"><button type="button" data-tri="cp">CP</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-tri="role">Rôle</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-tri="maj">Mis à jour</button></th>
+              </tr>
+            </thead>
+            <tbody id="roster-lignes"></tbody>
+          </table>
+        </div>
+        <p id="roster-aucun" class="maj" hidden>Aucun membre ne correspond aux filtres.</p>
       </div>
-      <p id="roster-aucun" class="maj" hidden>Aucun membre ne correspond aux filtres.</p>
-    </div>
-  </section>
+    </section>
+  </div>
+
+  <p id="erreur" class="erreur" role="alert" hidden></p>
 
   <script type="module" src="app.js"></script>
 </body>
