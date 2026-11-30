@@ -1,0 +1,86 @@
+[hidden] { display: none !important; }
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  font-family: 'Inter', system-ui, sans-serif;
+  color: #DCE6F5;
+  background: radial-gradient(ellipse at 50% 30%, #12305A 0%, #0A1A33 55%, #050C1A 100%);
+}
+
+.carte {
+  width: 100%;
+  max-width: 420px;
+  padding: 40px 32px;
+  text-align: center;
+  background: rgba(10, 22, 48, 0.75);
+  border: 1px solid rgba(242, 210, 126, 0.35);
+  border-radius: 16px;
+  box-shadow: 0 0 40px rgba(70, 150, 255, 0.15);
+}
+
+.logo { filter: drop-shadow(0 0 18px rgba(70, 150, 255, 0.4)); }
+
+.titre {
+  margin: 12px 0 4px;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 34px;
+  letter-spacing: 0.06em;
+  background: linear-gradient(180deg, #FFF4CF 0%, #F2D27E 40%, #B8862B 65%, #F6D98A 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.devise {
+  margin: 0 0 28px;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 13px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: #B4CCEB;
+}
+
+.btn {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 20px;
+  border: none;
+  border-radius: 10px;
+  font: 600 16px 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.btn-discord { background: #5865F2; color: #fff; }
+.btn-discord:hover { background: #4752C4; }
+
+.btn-secondaire {
+  background: transparent;
+  color: #F2D27E;
+  border: 1px solid #F2D27E;
+}
+.btn-secondaire:hover { background: rgba(242, 210, 126, 0.1); }
+
+.profil {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 20px;
+  font-size: 18px;
+}
+.profil img { border-radius: 50%; border: 2px solid #F2D27E; }
+
+.erreur {
+  margin: 20px 0 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(224, 70, 78, 0.15);
+  color: #FFB4B8;
+}

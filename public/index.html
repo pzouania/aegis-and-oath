@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aegis and Oath</title>
+  <link rel="icon" href="logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="carte">
+    <img src="logo.png" alt="" class="logo" width="120" height="120">
+    <h1 class="titre">Aegis &amp; Oath</h1>
+    <p class="devise">Le QG de votre guilde</p>
+
+    <section id="vue-connexion" hidden>
+      <button id="btn-discord" class="btn btn-discord" type="button">Se connecter avec Discord</button>
+    </section>
+
+    <section id="vue-accueil" hidden>
+      <div class="profil">
+        <img id="avatar" alt="" width="56" height="56" hidden>
+        <p>Bienvenue, <strong id="pseudo"></strong></p>
+      </div>
+      <button id="btn-deconnexion" class="btn btn-secondaire" type="button">Se déconnecter</button>
+    </section>
+
+    <p id="erreur" class="erreur" role="alert" hidden></p>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
