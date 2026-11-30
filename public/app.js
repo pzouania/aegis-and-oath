@@ -29,10 +29,39 @@ const btnEnregistrer = document.getElementById('btn-enregistrer');
 const zoneSucces = document.getElementById('succes');
 const zoneMaj = document.getElementById('maj');
 
+// Roster
+const vueRoster = document.getElementById('vue-roster');
+const rosterVide = document.getElementById('roster-vide');
+const rosterContenu = document.getElementById('roster-contenu');
+const rosterLignes = document.getElementById('roster-lignes');
+const rosterAucun = document.getElementById('roster-aucun');
+const filtreRecherche = document.getElementById('filtre-recherche');
+const filtreArme = document.getElementById('filtre-arme');
+const ORDRE_ROLES = { chef: 0, officier: 1, membre: 2 };
+const NOMS_ROLES = { chef: 'Chef', officier: 'Officier', membre: 'Membre' };
+
+let membresRoster = [];
+let tri = { colonne: 'cp', sens: -1 }; // -1 = décroissant
+
 let utilisateurId = null; // identifiant du compte du site
 let profilId = null;       // identifiant du profil (lié à Discord)
 
 remplirArmes();
+remplirFiltreArmes();
+
+filtreRecherche.addEventListener('input', afficherRoster);
+filtreArme.addEventListener('change', afficherRoster);
+for (const bouton of document.querySelectorAll('[data-tri]')) {
+  bouton.addEventListener('click', () => {
+    const colonne = bouton.dataset.tri;
+    if (tri.colonne === colonne) {
+      tri.sens = -tri.sens;
+    } else {
+      tri = { colonne, sens: colonne === 'pseudo' || colonne === 'role' ? 1 : -1 };
+    }
+    afficherRoster();
+  });
+}
 
 // Connexion avec Discord
 document.getElementById('btn-discord').addEventListener('click', async () => {
@@ -63,6 +92,8 @@ async function afficher(session) {
     zoneErreur.hidden = true;
     vueConnexion.hidden = false;
     vueAccueil.hidden = true;
+    vueRoster.hidden = true;
+    membresRoster = [];
     return;
   }
 
@@ -94,6 +125,7 @@ async function afficher(session) {
   vueAccueil.hidden = false;
 
   await chargerPersonnage();
+  await chargerRoster();
 }
 
 // Récupère le personnage du joueur (s'il existe) et remplit le formulaire
@@ -163,7 +195,147 @@ formulaire.addEventListener('submit', async (event) => {
 
   zoneSucces.hidden = false;
   afficherMaj(data.updated_at);
+  await chargerRoster(); // met à jour ton CP dans le roster
 });
+
+// ---------- Roster ----------
+
+// Les règles de sécurité ne renvoient que les membres de TA guilde
+async function chargerRoster() {
+  const { data, error } = await supabase
+    .from('membres')
+    .select('role, guildes(nom), profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, cp, updated_at))');
+
+  if (error) {
+    afficherErreur('Impossible de charger le roster : ' + error.message);
+    return;
+  }
+
+  vueRoster.hidden = false;
+  if (!data.length) {
+    rosterVide.hidden = false;
+    rosterContenu.hidden = true;
+    return;
+  }
+
+  rosterVide.hidden = true;
+  rosterContenu.hidden = false;
+  document.getElementById('nom-guilde').textContent = premier(data[0].guildes)?.nom ?? 'Ma guilde';
+
+  membresRoster = data.map((m) => {
+    const profil = premier(m.profiles);
+    const perso = premier(profil?.personnages);
+    return {
+      role: m.role,
+      pseudo: perso?.pseudo_jeu ?? profil?.pseudo_discord ?? '?',
+      discord: profil?.pseudo_discord ?? '',
+      arme1: perso?.arme_1 ?? '',
+      arme2: perso?.arme_2 ?? '',
+      cp: perso?.cp ?? 0,
+      maj: perso?.updated_at ?? null
+    };
+  });
+
+  // Statistiques sur toute la guilde
+  const cps = membresRoster.map((m) => m.cp);
+  document.getElementById('stat-membres').textContent = membresRoster.length;
+  document.getElementById('stat-moyenne').textContent =
+    formaterNombre(Math.round(cps.reduce((a, b) => a + b, 0) / cps.length));
+  document.getElementById('stat-max').textContent = formaterNombre(Math.max(...cps));
+
+  afficherRoster();
+}
+
+function afficherRoster() {
+  const recherche = filtreRecherche.value.trim().toLowerCase();
+  const arme = filtreArme.value;
+
+  const lignes = membresRoster
+    .filter((m) => !recherche || m.pseudo.toLowerCase().includes(recherche) || m.discord.toLowerCase().includes(recherche))
+    .filter((m) => !arme || m.arme1 === arme || m.arme2 === arme)
+    .sort(comparer);
+
+  rosterLignes.replaceChildren();
+  for (const m of lignes) {
+    const tr = document.createElement('tr');
+
+    const tdPseudo = document.createElement('td');
+    const nom = document.createElement('strong');
+    nom.textContent = m.pseudo;
+    tdPseudo.append(nom);
+    if (m.discord && m.discord !== m.pseudo) {
+      const discord = document.createElement('span');
+      discord.className = 'discord';
+      discord.textContent = m.discord;
+      tdPseudo.append(discord);
+    }
+
+    const tdArmes = cellule([m.arme1, m.arme2].filter(Boolean).join(' + ') || '—');
+    const tdCp = cellule(formaterNombre(m.cp));
+    tdCp.className = 'cp';
+
+    const tdRole = document.createElement('td');
+    const badge = document.createElement('span');
+    badge.className = 'badge badge-' + m.role;
+    badge.textContent = NOMS_ROLES[m.role] ?? m.role;
+    tdRole.append(badge);
+
+    const tdMaj = cellule(
+      m.maj ? new Date(m.maj).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : '—'
+    );
+
+    tr.append(tdPseudo, tdArmes, tdCp, tdRole, tdMaj);
+    rosterLignes.append(tr);
+  }
+  rosterAucun.hidden = lignes.length > 0;
+
+  // Indique la colonne triée (accessibilité + flèche)
+  for (const bouton of document.querySelectorAll('[data-tri]')) {
+    const th = bouton.closest('th');
+    th.setAttribute(
+      'aria-sort',
+      bouton.dataset.tri === tri.colonne ? (tri.sens === 1 ? 'ascending' : 'descending') : 'none'
+    );
+  }
+}
+
+function comparer(a, b) {
+  let resultat;
+  switch (tri.colonne) {
+    case 'pseudo': resultat = a.pseudo.localeCompare(b.pseudo, 'fr'); break;
+    case 'role': resultat = ORDRE_ROLES[a.role] - ORDRE_ROLES[b.role]; break;
+    case 'maj': resultat = new Date(a.maj ?? 0) - new Date(b.maj ?? 0); break;
+    default: resultat = a.cp - b.cp;
+  }
+  return resultat * tri.sens || b.cp - a.cp;
+}
+
+function cellule(texte) {
+  const td = document.createElement('td');
+  td.textContent = texte;
+  return td;
+}
+
+function remplirFiltreArmes() {
+  const toutes = document.createElement('option');
+  toutes.value = '';
+  toutes.textContent = 'Toutes';
+  filtreArme.append(toutes);
+  for (const arme of ARMES) {
+    const option = document.createElement('option');
+    option.value = arme;
+    option.textContent = arme;
+    filtreArme.append(option);
+  }
+}
+
+function premier(valeur) {
+  return Array.isArray(valeur) ? (valeur[0] ?? null) : (valeur ?? null);
+}
+
+function formaterNombre(n) {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
 
 function remplirArmes() {
   for (const select of [champArme1, champArme2]) {

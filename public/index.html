@@ -55,6 +55,51 @@
 
     <p id="erreur" class="erreur" role="alert" hidden></p>
   </main>
+
+  <section id="vue-roster" class="panneau" hidden>
+    <p id="roster-vide" class="roster-vide" hidden>
+      Tu ne fais partie d'aucune guilde pour l'instant.<br>
+      Sur le serveur Discord de ta guilde, tape <code>/guilde rejoindre</code>.
+    </p>
+
+    <div id="roster-contenu" hidden>
+      <h2 class="sous-titre">Roster — <span id="nom-guilde"></span></h2>
+
+      <div class="stats">
+        <div class="stat"><span class="stat-valeur" id="stat-membres">0</span><span class="stat-label">Membres</span></div>
+        <div class="stat"><span class="stat-valeur" id="stat-moyenne">0</span><span class="stat-label">CP moyen</span></div>
+        <div class="stat"><span class="stat-valeur" id="stat-max">0</span><span class="stat-label">Meilleur CP</span></div>
+      </div>
+
+      <div class="filtres">
+        <div>
+          <label for="filtre-recherche">Rechercher</label>
+          <input id="filtre-recherche" type="search" placeholder="Pseudo…" autocomplete="off">
+        </div>
+        <div>
+          <label for="filtre-arme">Arme</label>
+          <select id="filtre-arme"></select>
+        </div>
+      </div>
+
+      <div class="tableau-conteneur">
+        <table class="tableau">
+          <thead>
+            <tr>
+              <th scope="col" aria-sort="none"><button type="button" data-tri="pseudo">Pseudo</button></th>
+              <th scope="col">Armes</th>
+              <th scope="col" aria-sort="descending"><button type="button" data-tri="cp">CP</button></th>
+              <th scope="col" aria-sort="none"><button type="button" data-tri="role">Rôle</button></th>
+              <th scope="col" aria-sort="none"><button type="button" data-tri="maj">Mis à jour</button></th>
+            </tr>
+          </thead>
+          <tbody id="roster-lignes"></tbody>
+        </table>
+      </div>
+      <p id="roster-aucun" class="maj" hidden>Aucun membre ne correspond aux filtres.</p>
+    </div>
+  </section>
+
   <script type="module" src="app.js"></script>
 </body>
 </html>
