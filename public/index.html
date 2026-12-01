@@ -78,15 +78,34 @@
 
     <!-- Onglet : Événements -->
     <section id="onglet-evenements" class="panneau" role="tabpanel" aria-labelledby="tab-evenements" tabindex="0" hidden>
-      <h2 class="sous-titre">Prochains événements</h2>
+      <div class="evenements-entete">
+        <h2 class="sous-titre">Événements</h2>
+        <div class="bascule" role="group" aria-label="Affichage">
+          <button type="button" class="bascule-bouton" data-mode="calendrier" aria-pressed="true">📅 Calendrier</button>
+          <button type="button" class="bascule-bouton" data-mode="liste" aria-pressed="false">📋 À venir</button>
+        </div>
+      </div>
+
       <p id="evenements-sans-guilde" class="roster-vide" hidden>
         Tu ne fais partie d'aucune guilde pour l'instant.<br>
         Sur le serveur Discord de ta guilde, tape <code>/guilde rejoindre</code>.
       </p>
-      <p id="evenements-vide" class="roster-vide" hidden>
-        Aucun événement à venir.<br>
-        Les officiers peuvent en créer sur Discord avec <code>/event creer</code>.
-      </p>
+
+      <div id="calendrier" class="calendrier" hidden>
+        <div class="calendrier-nav">
+          <button type="button" class="btn-petit" id="mois-precedent" aria-label="Mois précédent">‹</button>
+          <h3 id="mois-titre" class="mois-titre" aria-live="polite"></h3>
+          <button type="button" class="btn-petit" id="mois-suivant" aria-label="Mois suivant">›</button>
+        </div>
+        <div class="calendrier-jours-semaine" aria-hidden="true">
+          <span>Lun</span><span>Mar</span><span>Mer</span><span>Jeu</span><span>Ven</span><span>Sam</span><span>Dim</span>
+        </div>
+        <div id="calendrier-grille" class="calendrier-grille"></div>
+        <button type="button" class="btn-lien" id="aujourd-hui">Revenir à aujourd'hui</button>
+      </div>
+
+      <h3 id="jour-titre" class="jour-titre" hidden></h3>
+      <p id="evenements-vide" class="roster-vide" hidden></p>
       <div id="evenements-liste" class="evenements"></div>
     </section>
 

@@ -335,6 +335,111 @@ body {
 .classe-dps { background: rgba(255, 107, 107, 0.15); color: #FFB3B3; border: 1px solid #FF7B7B; }
 .classe-aucune { background: rgba(180, 204, 235, 0.08); color: #8FA6C6; font-style: italic; border: 1px dashed rgba(180, 204, 235, 0.35); }
 
+/* Événements : en-tête, bascule et calendrier */
+.evenements-entete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.evenements-entete .sous-titre { margin: 0; }
+.bascule {
+  display: inline-flex;
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid rgba(180, 204, 235, 0.25);
+  border-radius: 10px;
+  background: #0A1630;
+}
+.bascule-bouton {
+  min-height: 38px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #B4CCEB;
+  font: 600 14px 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+}
+.bascule-bouton[aria-pressed="true"] { background: rgba(242, 210, 126, 0.18); color: #F2D27E; }
+
+.calendrier {
+  padding: 14px;
+  border: 1px solid rgba(180, 204, 235, 0.2);
+  border-radius: 12px;
+  background: rgba(5, 12, 26, 0.5);
+}
+.calendrier-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.calendrier-nav .btn-petit { min-width: 44px; min-height: 44px; font-size: 20px; padding: 4px 12px; }
+.mois-titre { margin: 0; font-family: 'Cinzel', Georgia, serif; font-size: 20px; color: #F2D27E; }
+.calendrier-jours-semaine,
+.calendrier-grille {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.calendrier-jours-semaine span { text-align: center; font-size: 12px; font-weight: 600; color: #8FA6C6; padding: 4px 0; }
+.case-jour {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 84px;
+  padding: 6px;
+  border: 1px solid rgba(180, 204, 235, 0.12);
+  border-radius: 8px;
+  background: #0A1630;
+  color: #DCE6F5;
+  font: 400 13px 'Inter', system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+.case-jour:hover { border-color: rgba(242, 210, 126, 0.6); }
+.case-jour.hors-mois { opacity: 0.4; }
+.case-jour.passe .numero-jour { color: #8FA6C6; }
+.case-jour.avec-evenement { background: rgba(79, 163, 255, 0.1); border-color: rgba(79, 163, 255, 0.45); }
+.case-jour.aujourdhui .numero-jour {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #4FA3FF;
+  color: #050C1A;
+  font-weight: 700;
+}
+.case-jour[aria-pressed="true"] { border: 2px solid #F2D27E; background: rgba(242, 210, 126, 0.14); }
+.numero-jour { font-weight: 600; }
+.pastilles { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+.pastille {
+  display: block;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(242, 210, 126, 0.16);
+  color: #F2D27E;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.points { display: none; color: #F2D27E; font-size: 18px; line-height: 1; letter-spacing: 1px; }
+.btn-lien {
+  margin-top: 10px;
+  padding: 6px 0;
+  border: none;
+  background: none;
+  color: #9CCBFF;
+  font: 600 14px 'Inter', system-ui, sans-serif;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.jour-titre { margin: 18px 0 0; font-size: 17px; color: #DCE6F5; }
+
 /* Événements */
 .evenements { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; }
 .evenement {
@@ -400,6 +505,9 @@ body {
 
 @media (max-width: 560px) {
   body { padding: 12px; }
+  .case-jour { min-height: 52px; align-items: center; padding: 4px 2px; }
+  .pastilles { display: none; }
+  .points { display: block; }
   .onglet { font-size: 13px; padding: 8px 4px; }
   .barre-titre { font-size: 18px; }
 }

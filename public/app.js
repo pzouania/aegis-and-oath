@@ -48,6 +48,11 @@ const filtreClasse = document.getElementById('filtre-classe');
 
 // Événements
 const evenementsSansGuilde = document.getElementById('evenements-sans-guilde');
+const zoneCalendrier = document.getElementById('calendrier');
+const grilleCalendrier = document.getElementById('calendrier-grille');
+const titreMois = document.getElementById('mois-titre');
+const titreJour = document.getElementById('jour-titre');
+const boutonsMode = document.querySelectorAll('.bascule-bouton');
 const listeEvenements = document.getElementById('evenements-liste');
 const evenementsVide = document.getElementById('evenements-vide');
 const ICONES_CLASSES = { Tank: '🛡️', Heal: '💚', DPS: '⚔️' };
@@ -65,6 +70,12 @@ const ACTIONS = [
   { action: 'peut_etre', libelle: '❓ Peut-être', style: 'neutre' },
   { action: 'absent', libelle: '❌ Absent', style: 'neutre' }
 ];
+
+// État de l'onglet Événements
+let modeEvenements = 'calendrier';  // 'calendrier' ou 'liste'
+let moisAffiche = debutDuMois(new Date());
+let jourSelectionne = null;           // 'AAAA-MM-JJ'
+let membreDeGuilde = false;
 
 let membresRoster = [];
 let tri = { colonne: 'classe', sens: 1 }; // par classe, puis par CP
@@ -100,6 +111,22 @@ for (const bouton of boutonsOnglets) {
   });
 }
 window.addEventListener('hashchange', () => ouvrirOnglet(location.hash.slice(1)));
+
+// Calendrier / liste des événements
+for (const bouton of boutonsMode) {
+  bouton.addEventListener('click', () => {
+    modeEvenements = bouton.dataset.mode;
+    for (const b of boutonsMode) b.setAttribute('aria-pressed', String(b === bouton));
+    chargerEvenements();
+  });
+}
+document.getElementById('mois-precedent').addEventListener('click', () => changerMois(-1));
+document.getElementById('mois-suivant').addEventListener('click', () => changerMois(1));
+document.getElementById('aujourd-hui').addEventListener('click', () => {
+  moisAffiche = debutDuMois(new Date());
+  jourSelectionne = cleJour(new Date());
+  chargerEvenements();
+});
 ouvrirOnglet(location.hash.slice(1));
 
 champArme1.addEventListener('change', appliquerClasseForcee);
@@ -301,8 +328,11 @@ async function chargerRoster() {
     // Pas de guilde : messages d'aide dans les onglets Roster et Événements
     rosterVide.hidden = false;
     rosterContenu.hidden = true;
+    membreDeGuilde = false;
     evenementsSansGuilde.hidden = false;
     evenementsVide.hidden = true;
+    zoneCalendrier.hidden = true;
+    titreJour.hidden = true;
     listeEvenements.replaceChildren();
     return;
   }
@@ -337,6 +367,7 @@ async function chargerRoster() {
   }
 
   afficherRoster();
+  membreDeGuilde = true;
   await chargerEvenements();
 }
 
@@ -407,26 +438,138 @@ function comparer(a, b) {
 
 // ---------- Événements ----------
 
-async function chargerEvenements() {
-  const { data, error } = await supabase
-    .from('evenements')
-    .select(
-      'id, type, titre, description, debut, cp_min, limite_tank, limite_heal, limite_dps, ferme, ' +
-        'inscriptions(profil_id, statut, role, inscrit_le, profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, cp)))'
-    )
-    .eq('annule', false)
-    .gte('debut', new Date(Date.now() - 3 * 3600 * 1000).toISOString())
-    .order('debut', { ascending: true })
-    .limit(10);
+const CHAMPS_EVENEMENT =
+  'id, type, titre, description, debut, cp_min, limite_tank, limite_heal, limite_dps, ferme, ' +
+  'inscriptions(profil_id, statut, role, inscrit_le, profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, cp)))';
 
+async function chargerEvenements() {
+  if (!membreDeGuilde) return;
+  evenementsSansGuilde.hidden = true;
+
+  let requete = supabase.from('evenements').select(CHAMPS_EVENEMENT).eq('annule', false);
+  let debutGrille = null;
+
+  if (modeEvenements === 'liste') {
+    // Les 10 prochains événements
+    requete = requete.gte('debut', new Date(Date.now() - 3 * 3600 * 1000).toISOString()).limit(10);
+  } else {
+    // Tous les événements des 6 semaines affichées dans le calendrier
+    debutGrille = debutDeGrille(moisAffiche);
+    const finGrille = new Date(debutGrille);
+    finGrille.setDate(finGrille.getDate() + 42);
+    requete = requete.gte('debut', debutGrille.toISOString()).lt('debut', finGrille.toISOString());
+  }
+
+  const { data, error } = await requete.order('debut', { ascending: true });
   if (error) {
     afficherErreur('Impossible de charger les événements : ' + error.message);
     return;
   }
 
-  evenementsSansGuilde.hidden = true;
-  evenementsVide.hidden = data.length > 0;
-  listeEvenements.replaceChildren(...data.map(carteEvenement));
+  if (modeEvenements === 'liste') {
+    zoneCalendrier.hidden = true;
+    titreJour.hidden = true;
+    afficherCartes(data, 'Aucun événement à venir. Les officiers peuvent en créer sur Discord avec /event creer.');
+    return;
+  }
+
+  // Jour sélectionné par défaut : aujourd'hui s'il a un événement, sinon le prochain jour avec un événement du mois
+  const parJour = new Map();
+  for (const e of data) {
+    const cle = cleJour(new Date(e.debut));
+    if (!parJour.has(cle)) parJour.set(cle, []);
+    parJour.get(cle).push(e);
+  }
+  if (!jourSelectionne) {
+    const aujourdhui = cleJour(new Date());
+    const prochain = [...parJour.keys()].sort().find((cle) => cle >= aujourdhui);
+    jourSelectionne = parJour.has(aujourdhui) ? aujourdhui : (prochain ?? aujourdhui);
+  }
+
+  dessinerCalendrier(debutGrille, parJour);
+
+  const [a, m, j] = jourSelectionne.split('-').map(Number);
+  titreJour.textContent = majuscule(
+    new Date(a, m - 1, j).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  );
+  titreJour.hidden = false;
+  afficherCartes(parJour.get(jourSelectionne) ?? [], 'Aucun événement ce jour-là.');
+}
+
+function afficherCartes(evenements, messageVide) {
+  evenementsVide.textContent = messageVide;
+  evenementsVide.hidden = evenements.length > 0;
+  listeEvenements.replaceChildren(...evenements.map(carteEvenement));
+}
+
+function dessinerCalendrier(debutGrille, parJour) {
+  zoneCalendrier.hidden = false;
+  titreMois.textContent = majuscule(moisAffiche.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }));
+
+  const aujourdhui = cleJour(new Date());
+  const cases = [];
+  for (let n = 0; n < 42; n++) {
+    const jour = new Date(debutGrille);
+    jour.setDate(jour.getDate() + n);
+    const cle = cleJour(jour);
+    const evenements = parJour.get(cle) ?? [];
+
+    const bouton = element('button', 'case-jour');
+    bouton.type = 'button';
+    if (jour.getMonth() !== moisAffiche.getMonth()) bouton.classList.add('hors-mois');
+    if (cle === aujourdhui) bouton.classList.add('aujourdhui');
+    if (cle < aujourdhui) bouton.classList.add('passe');
+    if (evenements.length) bouton.classList.add('avec-evenement');
+    bouton.setAttribute('aria-pressed', String(cle === jourSelectionne));
+    bouton.setAttribute(
+      'aria-label',
+      jour.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) +
+        (evenements.length ? `, ${evenements.length} événement${evenements.length > 1 ? 's' : ''}` : '')
+    );
+
+    bouton.append(element('span', 'numero-jour', String(jour.getDate())));
+
+    // Sur ordinateur : une pastille par événement (icône + heure) ; sur téléphone : des points
+    const pastilles = element('span', 'pastilles');
+    for (const e of evenements.slice(0, 3)) {
+      const heure = new Date(e.debut).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      pastilles.append(element('span', 'pastille', `${ICONES_EVENEMENT[e.type] ?? '📌'} ${heure}`));
+    }
+    if (evenements.length > 3) pastilles.append(element('span', 'pastille', `+${evenements.length - 3}`));
+    bouton.append(pastilles);
+    if (evenements.length) bouton.append(element('span', 'points', '•'.repeat(Math.min(evenements.length, 3))));
+
+    bouton.addEventListener('click', () => {
+      jourSelectionne = cle;
+      if (jour.getMonth() !== moisAffiche.getMonth()) moisAffiche = debutDuMois(jour);
+      chargerEvenements();
+    });
+    cases.push(bouton);
+  }
+  grilleCalendrier.replaceChildren(...cases);
+}
+
+function changerMois(decalage) {
+  moisAffiche = new Date(moisAffiche.getFullYear(), moisAffiche.getMonth() + decalage, 1);
+  jourSelectionne = null; // choisi automatiquement dans le nouveau mois
+  chargerEvenements();
+}
+
+function debutDuMois(date) {
+  return new Date(date.getFullYear(), date.getMonth(), 1);
+}
+
+// Le lundi qui précède (ou égale) le 1er du mois
+function debutDeGrille(mois) {
+  const debut = new Date(mois);
+  const decalage = (debut.getDay() + 6) % 7; // lundi = 0
+  debut.setDate(debut.getDate() - decalage);
+  debut.setHours(0, 0, 0, 0);
+  return debut;
+}
+
+function cleJour(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 function carteEvenement(e) {
@@ -458,7 +601,9 @@ function carteEvenement(e) {
   // En-tête
   const entete = element('div', 'evenement-entete');
   entete.append(element('h3', 'evenement-titre', `${ICONES_EVENEMENT[e.type] ?? '📌'} ${e.type} — ${e.titre}`));
-  if (e.ferme) entete.append(badge('🔒 Fermé', 'badge-membre'));
+  const termine = new Date(e.debut).getTime() < Date.now();
+  if (termine) entete.append(badge('Terminé', 'badge-membre'));
+  else if (e.ferme) entete.append(badge('🔒 Fermé', 'badge-membre'));
   carte.append(entete);
 
   const debut = new Date(e.debut);
@@ -488,7 +633,11 @@ function carteEvenement(e) {
     peut_etre: () => '❓ Tu as répondu peut-être',
     absent: () => '❌ Tu as indiqué être absent'
   };
-  carte.append(element('p', 'mon-statut', moi ? textes[moi.statut](moi.role) : "Tu n'es pas encore inscrit."));
+  carte.append(element(
+    'p',
+    'mon-statut',
+    moi ? textes[moi.statut](moi.role) : termine ? "Tu n'étais pas inscrit." : "Tu n'es pas encore inscrit."
+  ));
 
   // Boutons (re-cliquer sur son choix = se désinscrire)
   const actionActive = moi
@@ -500,7 +649,7 @@ function carteEvenement(e) {
   for (const a of ACTIONS) {
     const bouton = element('button', `btn-action action-${a.style}`, a.libelle);
     bouton.type = 'button';
-    bouton.disabled = e.ferme;
+    bouton.disabled = e.ferme || termine;
     bouton.setAttribute('aria-pressed', String(a.action === actionActive));
     bouton.addEventListener('click', () => sInscrire(e.id, a.action, actions, zoneErreurEvenement));
     actions.append(bouton);
