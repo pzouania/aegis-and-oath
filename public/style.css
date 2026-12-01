@@ -563,6 +563,23 @@ body {
 }
 .ts-groupe-titre { margin: 0; font-family: 'Cinzel', Georgia, serif; font-size: 16px; color: #F2D27E; }
 .ts-compo { margin: 0 0 4px; font-size: 13px; color: #B4CCEB; }
+.ts-groupe-entete { display: flex; align-items: center; gap: 8px; }
+.ts-nom-groupe {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid rgba(242, 210, 126, 0.35);
+  border-radius: 8px;
+  background: #0A1630;
+  color: #F2D27E;
+  font: 700 15px 'Cinzel', Georgia, serif;
+}
+.ts-nom-groupe::placeholder { color: #8C7A4E; }
+.ts-nom-groupe:focus { outline: 2px solid #4FA3FF; outline-offset: 1px; }
+.ts-compte { font-size: 13px; font-weight: 600; color: #B4CCEB; white-space: nowrap; }
+.ts-mention { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: #DCE6F5; cursor: pointer; }
+.ts-mention input { width: 18px; height: 18px; accent-color: #F2D27E; }
 .ts-rangee { display: flex; gap: 6px; }
 .ts-emplacement { flex: 1; min-width: 0; text-align: left; }
 .ts-vide { color: #5F7393; font-style: italic; font-size: 13px; }

@@ -443,7 +443,7 @@ function comparer(a, b) {
 // ---------- Événements ----------
 
 const CHAMPS_EVENEMENT =
-  'id, type, titre, description, debut, cp_min, limite_tank, limite_heal, limite_dps, ferme, nb_groupes, ' +
+  'id, type, titre, description, debut, cp_min, limite_tank, limite_heal, limite_dps, ferme, nb_groupes, noms_groupes, ' +
   'inscriptions(profil_id, statut, role, inscrit_le, groupe, place, profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, cp)))';
 
 async function chargerEvenements() {
@@ -695,7 +695,7 @@ function carteEvenement(e) {
   if (places.length) {
     const blocTs = element('details', 'inscrits');
     blocTs.append(element('summary', '', `🧩 Voir la teamsheet (${places.length} joueurs placés)`));
-    blocTs.append(vueTeamsheet(places, e.nb_groupes ?? 4));
+    blocTs.append(vueTeamsheet(places, e.nb_groupes ?? 4, e.noms_groupes ?? []));
     carte.append(blocTs);
   }
   if (monRole === 'chef' || monRole === 'officier') {
@@ -709,13 +709,13 @@ function carteEvenement(e) {
 }
 
 // Affichage en lecture seule des groupes
-function vueTeamsheet(places, nbGroupes) {
+function vueTeamsheet(places, nbGroupes, noms) {
   const grille = element('div', 'ts-grille ts-lecture');
   for (let g = 1; g <= nbGroupes; g++) {
     const membres = places.filter((i) => i.groupe === g).sort((a, b) => a.place - b.place);
     if (!membres.length) continue;
     const bloc = element('div', 'ts-groupe');
-    bloc.append(element('h4', 'ts-groupe-titre', `Groupe ${g} (${membres.length}/6)`));
+    bloc.append(element('h4', 'ts-groupe-titre', `${nomDeGroupe(noms, g)} (${membres.length}/6)`));
     for (const j of membres) bloc.append(puceJoueur(j));
     grille.append(bloc);
   }
@@ -744,11 +744,23 @@ function puceJoueur(j) {
 
 // ---------- Éditeur de teamsheet ----------
 
-let ts = null; // { evenement, joueurs, nbGroupes, placements: Map(profilId -> {groupe, place}), selection }
+let ts = null; // { evenement, joueurs, nbGroupes, noms, mentionner, placements: Map(profilId -> {groupe, place}), selection }
+
+function nomDeGroupe(noms, g) {
+  return (noms?.[g - 1] ?? '').trim() || `Groupe ${g}`;
+}
 
 function ouvrirTeamsheet(e, inscrits) {
   const joueurs = inscrits.filter((i) => ['present', 'retard', 'banc'].includes(i.statut));
-  ts = { evenement: e, joueurs, nbGroupes: e.nb_groupes ?? 4, placements: new Map(), selection: null };
+  ts = {
+    evenement: e,
+    joueurs,
+    nbGroupes: e.nb_groupes ?? 4,
+    noms: [...(e.noms_groupes ?? [])],
+    mentionner: true,
+    placements: new Map(),
+    selection: null
+  };
   for (const j of joueurs) if (j.groupe) ts.placements.set(j.profilId, { groupe: j.groupe, place: j.place });
 
   zoneCalendrier.hidden = true;
@@ -803,7 +815,15 @@ function dessinerTeamsheet(message) {
   const enregistrer = boutonOutil('💾 Enregistrer', () => sauverTeamsheet(false));
   const publier = boutonOutil('📣 Enregistrer et publier sur Discord', () => sauverTeamsheet(true));
   publier.classList.add('ts-principal');
-  outils.append(nb, auto, vider, enregistrer, publier);
+
+  const caseMention = element('label', 'ts-mention');
+  const coche = document.createElement('input');
+  coche.type = 'checkbox';
+  coche.checked = ts.mentionner;
+  coche.addEventListener('change', () => { ts.mentionner = coche.checked; });
+  caseMention.append(coche, document.createTextNode(' Mentionner les joueurs sur Discord'));
+
+  outils.append(nb, auto, vider, enregistrer, publier, caseMention);
   racine.append(outils);
 
   const zoneMessage = element('p', 'ts-message', message ?? '');
@@ -845,7 +865,18 @@ function dessinerTeamsheet(message) {
     const membres = ts.joueurs.filter((j) => ts.placements.get(j.profilId)?.groupe === g);
     const bloc = element('div', 'ts-groupe');
     const compo = ['Tank', 'Heal', 'DPS'].map((r) => `${ICONES_CLASSES[r]} ${membres.filter((j) => j.role === r).length}`).join('  ');
-    bloc.append(element('h4', 'ts-groupe-titre', `Groupe ${g} (${membres.length}/6)`));
+    // Nom du groupe, modifiable
+    const titre = element('div', 'ts-groupe-entete');
+    const champNom = document.createElement('input');
+    champNom.type = 'text';
+    champNom.className = 'ts-nom-groupe';
+    champNom.maxLength = 30;
+    champNom.placeholder = `Groupe ${g}`;
+    champNom.value = ts.noms[g - 1] ?? '';
+    champNom.setAttribute('aria-label', `Nom du groupe ${g}`);
+    champNom.addEventListener('input', () => { ts.noms[g - 1] = champNom.value; });
+    titre.append(champNom, element('span', 'ts-compte', `${membres.length}/6`));
+    bloc.append(titre);
     bloc.append(element('p', 'ts-compo', compo));
 
     for (let place = 1; place <= 6; place++) {
@@ -996,11 +1027,19 @@ async function sauverTeamsheet(publier) {
     const r = await fetch('/api/teamsheet', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token ?? ''}` },
-      body: JSON.stringify({ evenement_id: ts.evenement.id, nb_groupes: ts.nbGroupes, placements, publier })
+      body: JSON.stringify({
+        evenement_id: ts.evenement.id,
+        nb_groupes: ts.nbGroupes,
+        noms_groupes: Array.from({ length: ts.nbGroupes }, (_, k) => ts.noms[k] ?? ''),
+        placements,
+        publier,
+        mentionner: publier && ts.mentionner
+      })
     });
     const resultat = await r.json();
     if (!r.ok) throw new Error(resultat.erreur ?? 'Erreur inconnue.');
     ts.evenement.nb_groupes = ts.nbGroupes;
+    ts.evenement.noms_groupes = [...ts.noms];
     message = resultat.avertissement ?? (publier ? '✅ Teamsheet enregistrée et publiée sur Discord.' : '✅ Teamsheet enregistrée.');
   } catch (erreur) {
     message = '❌ ' + erreur.message;
