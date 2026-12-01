@@ -20,6 +20,7 @@ const CHOIX_CLASSES = CLASSES.map((c) => ({ name: c, value: c }));
 const ICONES_CLASSES = { Tank: '🛡️', Heal: '💚', DPS: '⚔️' };
 
 // Événements
+const FERMETURE_AVANT = 30 * 60000; // les inscriptions ferment 30 min avant le début
 const TYPES_EVENEMENT = ['Siège', 'Guerre de guilde', 'Boss', 'Donjon', 'Autre'];
 const ICONES_EVENEMENT = { 'Siège': '🏰', 'Guerre de guilde': '🚩', 'Boss': '🐉', 'Donjon': '🗝️', 'Autre': '📌' };
 const FUSEAU = 'Europe/Paris';
@@ -177,6 +178,14 @@ export default {
     if (url.pathname === '/api/inscription' && request.method === 'POST') {
       try {
         return await apiInscription(request, env);
+      } catch (erreur) {
+        console.error(erreur);
+        return json({ erreur: 'Erreur du serveur, réessaie.' }, 500);
+      }
+    }
+    if (url.pathname === '/api/teamsheet' && request.method === 'POST') {
+      try {
+        return await apiTeamsheet(request, env);
       } catch (erreur) {
         console.error(erreur);
         return json({ erreur: 'Erreur du serveur, réessaie.' }, 500);
@@ -932,7 +941,9 @@ async function traiterInscription(env, evenementId, profil, action, messages) {
   if (!evenement) return { erreur: "Cet événement n'existe plus." };
   if (evenement.annule) return { erreur: 'Cet événement est annulé.' };
   if (evenement.ferme) return { erreur: '🔒 Les inscriptions sont fermées.' };
-  if (new Date(evenement.debut).getTime() < Date.now()) return { erreur: 'Cet événement a déjà commencé.' };
+  if (new Date(evenement.debut).getTime() - FERMETURE_AVANT <= Date.now()) {
+    return { erreur: '🔒 Les inscriptions sont closes (30 min avant le début).' };
+  }
 
   if (!profil?.personnage) return { erreur: messages.pasInscrit };
   if (profil.membre?.guilde_id !== evenement.guilde_id) return { erreur: messages.pasMembre };
@@ -966,16 +977,24 @@ async function traiterInscription(env, evenementId, profil, action, messages) {
 
 // POST /api/inscription depuis le site : { evenement_id, action }
 // Le joueur est identifié par son jeton de connexion Supabase.
-async function apiInscription(request, env) {
+// Identifie le joueur du site grâce à son jeton de connexion Supabase
+async function profilDepuisJeton(request, env) {
   const jeton = (request.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
-  if (!jeton) return json({ erreur: 'Non connecté.' }, 401);
+  if (!jeton) return { erreur: json({ erreur: 'Non connecté.' }, 401) };
 
-  // Vérifie le jeton auprès de Supabase
   const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
     headers: { apikey: env.SUPABASE_SECRET_KEY, Authorization: `Bearer ${jeton}` }
   });
-  if (!r.ok) return json({ erreur: 'Session expirée, reconnecte-toi.' }, 401);
+  if (!r.ok) return { erreur: json({ erreur: 'Session expirée, reconnecte-toi.' }, 401) };
   const utilisateur = await r.json();
+
+  const lignes = await supabase(env, `profiles?auth_id=eq.${utilisateur.id}&select=discord_id`);
+  return { profil: lignes[0] ? await trouverProfil(env, lignes[0].discord_id) : null };
+}
+
+async function apiInscription(request, env) {
+  const { profil, erreur } = await profilDepuisJeton(request, env);
+  if (erreur) return erreur;
 
   let corps;
   try {
@@ -983,9 +1002,6 @@ async function apiInscription(request, env) {
   } catch {
     return json({ erreur: 'Requête invalide.' }, 400);
   }
-
-  const lignes = await supabase(env, `profiles?auth_id=eq.${utilisateur.id}&select=discord_id`);
-  const profil = lignes[0] ? await trouverProfil(env, lignes[0].discord_id) : null;
 
   const resultat = await traiterInscription(env, corps.evenement_id, profil, corps.action, {
     pasInscrit: "Crée d'abord ton personnage.",
@@ -995,6 +1011,124 @@ async function apiInscription(request, env) {
 
   await rafraichirMessage(env, corps.evenement_id); // met à jour l'annonce Discord
   return json({ ok: true });
+}
+
+// POST /api/teamsheet depuis le site (chef et officiers) :
+// { evenement_id, nb_groupes, placements: [{ profil_id, groupe, place }], publier }
+async function apiTeamsheet(request, env) {
+  const { profil, erreur } = await profilDepuisJeton(request, env);
+  if (erreur) return erreur;
+
+  let corps;
+  try {
+    corps = await request.json();
+  } catch {
+    return json({ erreur: 'Requête invalide.' }, 400);
+  }
+
+  const evenement = await trouverEvenement(env, corps.evenement_id);
+  if (!evenement) return json({ erreur: 'Événement introuvable.' }, 404);
+  const rang = profil?.membre?.guilde_id === evenement.guilde_id ? profil.membre.role : null;
+  if (rang !== 'chef' && rang !== 'officier') {
+    return json({ erreur: 'Seuls le chef et les officiers peuvent modifier la teamsheet.' }, 403);
+  }
+
+  // Vérifications : groupes, emplacements, joueurs inscrits, pas de doublon
+  const nbGroupes = Number(corps.nb_groupes);
+  if (!Number.isInteger(nbGroupes) || nbGroupes < 1 || nbGroupes > 20) {
+    return json({ erreur: 'Le nombre de groupes doit être entre 1 et 20.' }, 400);
+  }
+  const placements = Array.isArray(corps.placements) ? corps.placements : [];
+  const inscrits = await supabase(env, `inscriptions?evenement_id=eq.${evenement.id}&select=profil_id,statut`);
+  const eligibles = new Set(inscrits.filter((i) => ['present', 'retard', 'banc'].includes(i.statut)).map((i) => i.profil_id));
+  const joueursVus = new Set();
+  const emplacementsVus = new Set();
+  for (const p of placements) {
+    const groupe = Number(p.groupe);
+    const place = Number(p.place);
+    if (!eligibles.has(p.profil_id)) return json({ erreur: "Un joueur placé n'est plus inscrit. Recharge la page." }, 400);
+    if (!Number.isInteger(groupe) || groupe < 1 || groupe > nbGroupes) return json({ erreur: 'Groupe invalide.' }, 400);
+    if (!Number.isInteger(place) || place < 1 || place > 6) return json({ erreur: 'Un groupe contient 6 joueurs maximum.' }, 400);
+    if (joueursVus.has(p.profil_id)) return json({ erreur: 'Un joueur est placé deux fois.' }, 400);
+    if (emplacementsVus.has(`${groupe}-${place}`)) return json({ erreur: 'Deux joueurs sur le même emplacement.' }, 400);
+    joueursVus.add(p.profil_id);
+    emplacementsVus.add(`${groupe}-${place}`);
+  }
+
+  await supabase(env, 'rpc/enregistrer_teamsheet', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_evenement: evenement.id,
+      p_nb_groupes: nbGroupes,
+      p_placements: placements.map((p) => ({ profil_id: p.profil_id, groupe: Number(p.groupe), place: Number(p.place) }))
+    })
+  });
+
+  if (corps.publier) {
+    const publie = await publierTeamsheet(env, evenement.id);
+    if (!publie) return json({ ok: true, avertissement: "Teamsheet enregistrée, mais la publication sur Discord a échoué." });
+  }
+  return json({ ok: true });
+}
+
+// Poste (ou met à jour) la teamsheet sur Discord, en réponse à l'annonce de l'événement
+async function publierTeamsheet(env, evenementId) {
+  const e = (await supabase(
+    env,
+    `evenements?id=eq.${evenementId}&select=id,type,titre,debut,nb_groupes,discord_channel_id,discord_message_id,teamsheet_message_id,` +
+      'inscriptions(statut,role,groupe,place,profiles(personnages(pseudo_jeu,arme_1,arme_2,cp)))'
+  ))[0];
+  if (!e?.discord_channel_id) return false;
+
+  const emojis = await emojisArmes(env);
+  const joueurs = (e.inscriptions ?? []).map((i) => {
+    const perso = premier(premier(i.profiles)?.personnages);
+    return { ...i, nom: perso?.pseudo_jeu ?? '?', arme1: perso?.arme_1, arme2: perso?.arme_2, cp: perso?.cp ?? 0 };
+  });
+  const ligne = (j) => `${ICONES_CLASSES[j.role] ?? '❔'} ${iconeCombo(emojis, j.arme1, j.arme2)} **${j.nom}**`.replace(/\s+/g, ' ');
+
+  const fields = [];
+  for (let g = 1; g <= e.nb_groupes; g++) {
+    const groupe = joueurs.filter((j) => j.groupe === g).sort((a, b) => a.place - b.place);
+    const compo = ['Tank', 'Heal', 'DPS'].map((r) => `${ICONES_CLASSES[r]}${groupe.filter((j) => j.role === r).length}`).join(' ');
+    fields.push({
+      name: `Groupe ${g} (${groupe.length}/6) · ${compo}`,
+      value: couper(groupe.map(ligne), 1024) || '—',
+      inline: true
+    });
+  }
+  const restants = joueurs.filter((j) => !j.groupe && ['present', 'retard', 'banc'].includes(j.statut));
+  if (restants.length) {
+    fields.push({ name: `Non assignés (${restants.length})`, value: couper(restants.map(ligne), 1024), inline: false });
+  }
+
+  const t = Math.floor(new Date(e.debut).getTime() / 1000);
+  const contenu = {
+    embeds: [{
+      title: `🧩 Teamsheet — ${e.titre}`,
+      description: `${ICONES_EVENEMENT[e.type] ?? '📌'} ${e.type} · <t:${t}:F>`,
+      color: COULEUR_OR,
+      fields: fields.slice(0, 25),
+      footer: { text: 'Aegis and Oath · Teamsheet modifiable sur le site' }
+    }],
+    allowed_mentions: { parse: [] }
+  };
+
+  // Met à jour le message existant, sinon en poste un nouveau
+  if (e.teamsheet_message_id) {
+    const maj = await discord(env, `/channels/${e.discord_channel_id}/messages/${e.teamsheet_message_id}`, 'PATCH', contenu);
+    if (maj.ok) return true;
+  }
+  const r = await discord(env, `/channels/${e.discord_channel_id}/messages`, 'POST', {
+    ...contenu,
+    message_reference: e.discord_message_id ? { message_id: e.discord_message_id, fail_if_not_exists: false } : undefined
+  });
+  if (!r.ok) {
+    console.error('Publication teamsheet impossible', r.status, await r.text());
+    return false;
+  }
+  await modifierEvenement(env, e.id, { teamsheet_message_id: (await r.json()).id });
+  return true;
 }
 
 // Place un joueur en "present" pour un rôle, ou sur le banc si le rôle est complet
@@ -1013,10 +1147,13 @@ async function placer(env, evenement, profilId, role) {
 }
 
 async function enregistrerInscription(env, evenementId, profilId, statut, role) {
+  const ligne = { evenement_id: evenementId, profil_id: profilId, statut, role };
+  // Absent ou peut-être : le joueur sort de la teamsheet
+  if (statut === 'absent' || statut === 'peut_etre') Object.assign(ligne, { groupe: null, place: null });
   await supabase(env, 'inscriptions?on_conflict=evenement_id,profil_id', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify({ evenement_id: evenementId, profil_id: profilId, statut, role })
+    body: JSON.stringify(ligne)
   });
 }
 
@@ -1067,9 +1204,11 @@ async function contenuMessage(env, evenementId) {
   ];
   if (e.cp_min) lignesDescription.push(`⚠️ CP minimum conseillé : **${formaterNombre(e.cp_min)}**`);
   if (e.description) lignesDescription.push('', e.description);
-  const commence = new Date(e.debut).getTime() <= Date.now();
+  const debutMs = new Date(e.debut).getTime();
+  const commence = debutMs - FERMETURE_AVANT <= Date.now(); // inscriptions closes 30 min avant
   if (e.annule) lignesDescription.unshift('## ❌ ÉVÉNEMENT ANNULÉ');
-  else if (commence) lignesDescription.unshift('⚔️ **L\'événement a commencé** — inscriptions closes');
+  else if (debutMs <= Date.now()) lignesDescription.unshift('⚔️ **L\'événement a commencé**');
+  else if (commence) lignesDescription.unshift('🔒 **Inscriptions closes** (30 min avant le début)');
   else if (e.ferme) lignesDescription.unshift('🔒 **Inscriptions fermées**');
 
   const emojis = await emojisArmes(env);
@@ -1312,7 +1451,7 @@ function enBase64(octets) {
 }
 
 // =========================================================
-// TÂCHES AUTOMATIQUES : rappels 1 h et 15 min avant, fermeture au début
+// TÂCHES AUTOMATIQUES : rappels 1 h et 15 min avant, fermeture 30 min avant
 // =========================================================
 
 async function tachesAutomatiques(env) {
@@ -1345,10 +1484,10 @@ async function tachesAutomatiques(env) {
     rapport.push(`Rappel 15 min : ${e.titre}`);
   }
 
-  // 3. Début de l'événement : on ferme les inscriptions et on met à jour l'annonce
+  // 3. 30 min avant le début : on ferme les inscriptions et on met à jour l'annonce
   const commences = await supabase(
     env,
-    `evenements?annule=is.false&ferme=is.false&debut=lte.${iso(maintenant)}&debut=gte.${iso(maintenant - 24 * 3600000)}&select=id,titre`
+    `evenements?annule=is.false&ferme=is.false&debut=lte.${iso(maintenant + FERMETURE_AVANT)}&debut=gte.${iso(maintenant - 24 * 3600000)}&select=id,titre`
   );
   for (const e of commences) {
     await modifierEvenement(env, e.id, { ferme: true });
