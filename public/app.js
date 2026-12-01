@@ -53,6 +53,8 @@ const grilleCalendrier = document.getElementById('calendrier-grille');
 const titreMois = document.getElementById('mois-titre');
 const titreJour = document.getElementById('jour-titre');
 const boutonsMode = document.querySelectorAll('.bascule-bouton');
+const editeurTeamsheet = document.getElementById('editeur-teamsheet');
+const FERMETURE_AVANT = 30 * 60000; // inscriptions closes 30 min avant le début
 const listeEvenements = document.getElementById('evenements-liste');
 const evenementsVide = document.getElementById('evenements-vide');
 const ICONES_CLASSES = { Tank: '🛡️', Heal: '💚', DPS: '⚔️' };
@@ -76,6 +78,7 @@ let modeEvenements = 'calendrier';  // 'calendrier' ou 'liste'
 let moisAffiche = debutDuMois(new Date());
 let jourSelectionne = null;           // 'AAAA-MM-JJ'
 let membreDeGuilde = false;
+let monRole = null;                   // 'chef', 'officier' ou 'membre'
 
 let membresRoster = [];
 let tri = { colonne: 'classe', sens: 1 }; // par classe, puis par CP
@@ -317,7 +320,7 @@ function definirClasse(valeur) {
 async function chargerRoster() {
   const { data, error } = await supabase
     .from('membres')
-    .select('role, guildes(nom), profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, classe, cp, updated_at))');
+    .select('role, profil_id, guildes(nom), profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, classe, cp, updated_at))');
 
   if (error) {
     afficherErreur('Impossible de charger le roster : ' + error.message);
@@ -368,6 +371,7 @@ async function chargerRoster() {
 
   afficherRoster();
   membreDeGuilde = true;
+  monRole = data.find((m) => m.profil_id === profilId)?.role ?? null;
   await chargerEvenements();
 }
 
@@ -439,12 +443,13 @@ function comparer(a, b) {
 // ---------- Événements ----------
 
 const CHAMPS_EVENEMENT =
-  'id, type, titre, description, debut, cp_min, limite_tank, limite_heal, limite_dps, ferme, ' +
-  'inscriptions(profil_id, statut, role, inscrit_le, profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, cp)))';
+  'id, type, titre, description, debut, cp_min, limite_tank, limite_heal, limite_dps, ferme, nb_groupes, ' +
+  'inscriptions(profil_id, statut, role, inscrit_le, groupe, place, profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, cp)))';
 
 async function chargerEvenements() {
   if (!membreDeGuilde) return;
   evenementsSansGuilde.hidden = true;
+  fermerTeamsheet(false);
 
   let requete = supabase.from('evenements').select(CHAMPS_EVENEMENT).eq('annule', false);
   let debutGrille = null;
@@ -584,6 +589,8 @@ function carteEvenement(e) {
         profilId: i.profil_id,
         statut: i.statut,
         role: i.role,
+        groupe: i.groupe,
+        place: i.place,
         date: new Date(i.inscrit_le).getTime(),
         nom: perso?.pseudo_jeu ?? profil?.pseudo_discord ?? '?',
         cp: perso?.cp ?? 0,
@@ -601,8 +608,10 @@ function carteEvenement(e) {
   // En-tête
   const entete = element('div', 'evenement-entete');
   entete.append(element('h3', 'evenement-titre', `${ICONES_EVENEMENT[e.type] ?? '📌'} ${e.type} — ${e.titre}`));
-  const termine = new Date(e.debut).getTime() < Date.now();
-  if (termine) entete.append(badge('Terminé', 'badge-membre'));
+  const debutMs = new Date(e.debut).getTime();
+  const termine = debutMs - FERMETURE_AVANT <= Date.now(); // inscriptions closes 30 min avant
+  if (debutMs <= Date.now()) entete.append(badge('Terminé', 'badge-membre'));
+  else if (termine) entete.append(badge('🔒 Inscriptions closes', 'badge-membre'));
   else if (e.ferme) entete.append(badge('🔒 Fermé', 'badge-membre'));
   carte.append(entete);
 
@@ -636,8 +645,13 @@ function carteEvenement(e) {
   carte.append(element(
     'p',
     'mon-statut',
-    moi ? textes[moi.statut](moi.role) : termine ? "Tu n'étais pas inscrit." : "Tu n'es pas encore inscrit."
+    moi ? textes[moi.statut](moi.role) : termine ? "Tu n'es pas inscrit." : "Tu n'es pas encore inscrit."
   ));
+  if (!termine) {
+    const fermeture = new Date(debutMs - FERMETURE_AVANT);
+    carte.append(element('p', 'evenement-info-discret',
+      `Inscriptions ouvertes jusqu'à ${fermeture.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })} (30 min avant).`));
+  }
 
   // Boutons (re-cliquer sur son choix = se désinscrire)
   const actionActive = moi
@@ -676,7 +690,322 @@ function carteEvenement(e) {
   }
   carte.append(details);
 
+  // Teamsheet : visible par tous si elle existe, modifiable par le chef et les officiers
+  const places = inscrits.filter((i) => i.groupe);
+  if (places.length) {
+    const blocTs = element('details', 'inscrits');
+    blocTs.append(element('summary', '', `🧩 Voir la teamsheet (${places.length} joueurs placés)`));
+    blocTs.append(vueTeamsheet(places, e.nb_groupes ?? 4));
+    carte.append(blocTs);
+  }
+  if (monRole === 'chef' || monRole === 'officier') {
+    const boutonTs = element('button', 'btn-petit btn-teamsheet', '🧩 Préparer la teamsheet');
+    boutonTs.type = 'button';
+    boutonTs.addEventListener('click', () => ouvrirTeamsheet(e, inscrits));
+    carte.append(boutonTs);
+  }
+
   return carte;
+}
+
+// Affichage en lecture seule des groupes
+function vueTeamsheet(places, nbGroupes) {
+  const grille = element('div', 'ts-grille ts-lecture');
+  for (let g = 1; g <= nbGroupes; g++) {
+    const membres = places.filter((i) => i.groupe === g).sort((a, b) => a.place - b.place);
+    if (!membres.length) continue;
+    const bloc = element('div', 'ts-groupe');
+    bloc.append(element('h4', 'ts-groupe-titre', `Groupe ${g} (${membres.length}/6)`));
+    for (const j of membres) bloc.append(puceJoueur(j));
+    grille.append(bloc);
+  }
+  return grille;
+}
+
+// Contenu visuel d'un joueur : icône du rôle, combo d'armes, pseudo, CP
+function puceJoueur(j) {
+  const puce = element('span', `ts-puce role-${(j.role ?? 'aucun').toLowerCase()}`);
+  puce.append(element('span', 'ts-role', ICONES_CLASSES[j.role] ?? '❔'));
+  const nomIcone = nomCombo(j.arme1, j.arme2);
+  if (nomIcone) {
+    const img = document.createElement('img');
+    img.src = `emojis/${nomIcone}.png`;
+    img.alt = `${j.arme1} + ${j.arme2}`;
+    img.width = 24;
+    img.height = 24;
+    puce.append(img);
+  }
+  puce.append(element('span', 'ts-nom', j.nom));
+  if (j.statut === 'retard') puce.append(element('span', '', '⏰'));
+  if (j.statut === 'banc') puce.append(element('span', '', '🪑'));
+  puce.append(element('span', 'ts-cp', formaterNombre(j.cp)));
+  return puce;
+}
+
+// ---------- Éditeur de teamsheet ----------
+
+let ts = null; // { evenement, joueurs, nbGroupes, placements: Map(profilId -> {groupe, place}), selection }
+
+function ouvrirTeamsheet(e, inscrits) {
+  const joueurs = inscrits.filter((i) => ['present', 'retard', 'banc'].includes(i.statut));
+  ts = { evenement: e, joueurs, nbGroupes: e.nb_groupes ?? 4, placements: new Map(), selection: null };
+  for (const j of joueurs) if (j.groupe) ts.placements.set(j.profilId, { groupe: j.groupe, place: j.place });
+
+  zoneCalendrier.hidden = true;
+  titreJour.hidden = true;
+  evenementsVide.hidden = true;
+  listeEvenements.hidden = true;
+  document.querySelector('.evenements-entete').hidden = true;
+  editeurTeamsheet.hidden = false;
+  dessinerTeamsheet();
+  editeurTeamsheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function fermerTeamsheet(recharger = true) {
+  if (editeurTeamsheet.hidden) return;
+  ts = null;
+  editeurTeamsheet.hidden = true;
+  editeurTeamsheet.replaceChildren();
+  listeEvenements.hidden = false;
+  document.querySelector('.evenements-entete').hidden = false;
+  if (recharger) chargerEvenements();
+}
+
+function dessinerTeamsheet(message) {
+  const e = ts.evenement;
+  const racine = document.createDocumentFragment();
+
+  // En-tête
+  const entete = element('div', 'ts-entete');
+  const retour = element('button', 'btn-petit', '← Retour');
+  retour.type = 'button';
+  retour.addEventListener('click', () => fermerTeamsheet());
+  entete.append(retour, element('h3', 'evenement-titre', `🧩 Teamsheet — ${e.titre}`));
+  racine.append(entete);
+
+  // Barre d'outils
+  const outils = element('div', 'ts-outils');
+  const nb = element('div', 'ts-nb');
+  const moins = element('button', 'btn-petit', '−');
+  moins.type = 'button';
+  moins.setAttribute('aria-label', 'Retirer un groupe');
+  moins.disabled = ts.nbGroupes <= 1;
+  moins.addEventListener('click', () => changerNbGroupes(-1));
+  const plus = element('button', 'btn-petit', '+');
+  plus.type = 'button';
+  plus.setAttribute('aria-label', 'Ajouter un groupe');
+  plus.disabled = ts.nbGroupes >= 20;
+  plus.addEventListener('click', () => changerNbGroupes(1));
+  nb.append(moins, element('span', 'ts-nb-texte', `${ts.nbGroupes} groupe${ts.nbGroupes > 1 ? 's' : ''}`), plus);
+
+  const auto = boutonOutil('⚡ Répartition auto', repartitionAuto);
+  const vider = boutonOutil('🧹 Vider', () => { ts.placements.clear(); ts.selection = null; dessinerTeamsheet(); });
+  const enregistrer = boutonOutil('💾 Enregistrer', () => sauverTeamsheet(false));
+  const publier = boutonOutil('📣 Enregistrer et publier sur Discord', () => sauverTeamsheet(true));
+  publier.classList.add('ts-principal');
+  outils.append(nb, auto, vider, enregistrer, publier);
+  racine.append(outils);
+
+  const zoneMessage = element('p', 'ts-message', message ?? '');
+  zoneMessage.setAttribute('role', 'status');
+  zoneMessage.hidden = !message;
+  racine.append(zoneMessage);
+
+  racine.append(element('p', 'aide',
+    'Glisse un joueur dans un emplacement, ou clique sur un joueur puis sur un emplacement. 6 joueurs maximum par groupe.'));
+
+  // Joueurs disponibles
+  const disponibles = ts.joueurs.filter((j) => !ts.placements.has(j.profilId));
+  const reserve = element('div', 'ts-reserve');
+  reserve.append(element('h4', 'groupe-titre', `Joueurs disponibles (${disponibles.length})`));
+  activerDepot(reserve, () => {
+    if (ts.selection) { ts.placements.delete(ts.selection); ts.selection = null; dessinerTeamsheet(); }
+  });
+  for (const role of ['Tank', 'Heal', 'DPS']) {
+    const groupe = disponibles.filter((j) => j.role === role).sort((a, b) => b.cp - a.cp);
+    if (!groupe.length) continue;
+    const ligne = element('div', 'ts-ligne-reserve');
+    ligne.append(element('span', 'ts-ligne-titre', `${ICONES_CLASSES[role]} ${role} (${groupe.length})`));
+    for (const j of groupe) ligne.append(boutonJoueur(j));
+    reserve.append(ligne);
+  }
+  const sansRole = disponibles.filter((j) => !['Tank', 'Heal', 'DPS'].includes(j.role));
+  if (sansRole.length) {
+    const ligne = element('div', 'ts-ligne-reserve');
+    ligne.append(element('span', 'ts-ligne-titre', `❔ Sans rôle (${sansRole.length})`));
+    for (const j of sansRole) ligne.append(boutonJoueur(j));
+    reserve.append(ligne);
+  }
+  if (!disponibles.length) reserve.append(element('p', 'absents', 'Tous les joueurs sont placés.'));
+  racine.append(reserve);
+
+  // Groupes
+  const grille = element('div', 'ts-grille');
+  for (let g = 1; g <= ts.nbGroupes; g++) {
+    const membres = ts.joueurs.filter((j) => ts.placements.get(j.profilId)?.groupe === g);
+    const bloc = element('div', 'ts-groupe');
+    const compo = ['Tank', 'Heal', 'DPS'].map((r) => `${ICONES_CLASSES[r]} ${membres.filter((j) => j.role === r).length}`).join('  ');
+    bloc.append(element('h4', 'ts-groupe-titre', `Groupe ${g} (${membres.length}/6)`));
+    bloc.append(element('p', 'ts-compo', compo));
+
+    for (let place = 1; place <= 6; place++) {
+      const occupant = ts.joueurs.find((j) => {
+        const p = ts.placements.get(j.profilId);
+        return p?.groupe === g && p?.place === place;
+      });
+      const rangee = element('div', 'ts-rangee');
+      const emplacement = element('button', 'ts-emplacement');
+      emplacement.type = 'button';
+      if (occupant) {
+        emplacement.append(puceJoueur(occupant));
+        emplacement.setAttribute('aria-label', `Groupe ${g}, place ${place} : ${occupant.nom}`);
+        emplacement.draggable = true;
+        emplacement.addEventListener('dragstart', (ev) => ev.dataTransfer.setData('text/plain', occupant.profilId));
+        if (ts.selection === occupant.profilId) emplacement.classList.add('selectionne');
+      } else {
+        emplacement.append(element('span', 'ts-vide', `Place ${place}`));
+        emplacement.setAttribute('aria-label', `Groupe ${g}, place ${place} : vide`);
+      }
+      emplacement.addEventListener('click', () => {
+        if (ts.selection && ts.selection !== occupant?.profilId) {
+          placerJoueur(ts.selection, g, place);
+        } else if (occupant) {
+          ts.selection = ts.selection === occupant.profilId ? null : occupant.profilId;
+          dessinerTeamsheet();
+        }
+      });
+      activerDepot(emplacement, (profilId) => placerJoueur(profilId, g, place));
+      rangee.append(emplacement);
+
+      if (occupant) {
+        const retirer = element('button', 'ts-retirer', '✕');
+        retirer.type = 'button';
+        retirer.setAttribute('aria-label', `Retirer ${occupant.nom} du groupe ${g}`);
+        retirer.addEventListener('click', () => { ts.placements.delete(occupant.profilId); dessinerTeamsheet(); });
+        rangee.append(retirer);
+      }
+      bloc.append(rangee);
+    }
+    grille.append(bloc);
+  }
+  racine.append(grille);
+
+  editeurTeamsheet.replaceChildren(racine);
+}
+
+function boutonJoueur(j) {
+  const bouton = element('button', 'ts-joueur');
+  bouton.type = 'button';
+  bouton.draggable = true;
+  bouton.append(puceJoueur(j));
+  bouton.setAttribute('aria-pressed', String(ts.selection === j.profilId));
+  bouton.addEventListener('click', () => {
+    ts.selection = ts.selection === j.profilId ? null : j.profilId;
+    dessinerTeamsheet();
+  });
+  bouton.addEventListener('dragstart', (ev) => ev.dataTransfer.setData('text/plain', j.profilId));
+  return bouton;
+}
+
+function boutonOutil(texte, action) {
+  const bouton = element('button', 'btn-petit', texte);
+  bouton.type = 'button';
+  bouton.addEventListener('click', action);
+  return bouton;
+}
+
+// Zone qui accepte un joueur glissé
+function activerDepot(zone, surDepot) {
+  zone.addEventListener('dragover', (ev) => { ev.preventDefault(); zone.classList.add('survol'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('survol'));
+  zone.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    zone.classList.remove('survol');
+    const profilId = ev.dataTransfer.getData('text/plain');
+    if (!profilId) return;
+    if (zone.classList.contains('ts-reserve')) {
+      ts.placements.delete(profilId);
+      ts.selection = null;
+      dessinerTeamsheet();
+    } else {
+      surDepot(profilId);
+    }
+  });
+}
+
+// Place un joueur ; si l'emplacement est pris, les deux joueurs échangent leur place
+function placerJoueur(profilId, groupe, place) {
+  const origine = ts.placements.get(profilId);
+  const occupant = [...ts.placements].find(([, p]) => p.groupe === groupe && p.place === place)?.[0];
+  if (occupant && occupant !== profilId) {
+    if (origine) ts.placements.set(occupant, origine);
+    else ts.placements.delete(occupant);
+  }
+  ts.placements.set(profilId, { groupe, place });
+  ts.selection = null;
+  dessinerTeamsheet();
+}
+
+function changerNbGroupes(delta) {
+  ts.nbGroupes = Math.min(20, Math.max(1, ts.nbGroupes + delta));
+  for (const [id, p] of ts.placements) if (p.groupe > ts.nbGroupes) ts.placements.delete(id);
+  dessinerTeamsheet();
+}
+
+// Répartition auto : 1 tank et 1 heal par groupe en priorité, puis les DPS ; le bench reste en réserve
+function repartitionAuto() {
+  const aPlacer = ts.joueurs.filter((j) => j.statut !== 'banc');
+  ts.nbGroupes = Math.min(20, Math.max(ts.nbGroupes, Math.ceil(aPlacer.length / 6)));
+  ts.placements.clear();
+  ts.selection = null;
+
+  const tailles = Array(ts.nbGroupes).fill(0);
+  const ajouter = (j, g) => { tailles[g]++; ts.placements.set(j.profilId, { groupe: g + 1, place: tailles[g] }); };
+  const parCp = (role) => aPlacer.filter((j) => j.role === role).sort((a, b) => b.cp - a.cp);
+
+  let tour = 0;
+  for (const role of ['Tank', 'Heal']) {
+    for (const j of parCp(role)) {
+      // Prochain groupe qui a encore de la place, en tournant
+      for (let essai = 0; essai < ts.nbGroupes; essai++) {
+        const g = (tour + essai) % ts.nbGroupes;
+        if (tailles[g] < 6) { ajouter(j, g); tour = g + 1; break; }
+      }
+    }
+    tour = 0;
+  }
+  const autres = aPlacer.filter((j) => j.role !== 'Tank' && j.role !== 'Heal').sort((a, b) => b.cp - a.cp);
+  for (const j of autres) {
+    // Le groupe le moins rempli
+    let meilleur = -1;
+    for (let g = 0; g < ts.nbGroupes; g++) if (tailles[g] < 6 && (meilleur < 0 || tailles[g] < tailles[meilleur])) meilleur = g;
+    if (meilleur >= 0) ajouter(j, meilleur);
+  }
+  dessinerTeamsheet('⚡ Répartition proposée. Ajuste si besoin, puis enregistre.');
+}
+
+async function sauverTeamsheet(publier) {
+  const boutons = editeurTeamsheet.querySelectorAll('.ts-outils button');
+  for (const b of boutons) b.disabled = true;
+
+  const placements = [...ts.placements].map(([profil_id, p]) => ({ profil_id, groupe: p.groupe, place: p.place }));
+  const { data: { session } } = await supabase.auth.getSession();
+  let message;
+  try {
+    const r = await fetch('/api/teamsheet', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token ?? ''}` },
+      body: JSON.stringify({ evenement_id: ts.evenement.id, nb_groupes: ts.nbGroupes, placements, publier })
+    });
+    const resultat = await r.json();
+    if (!r.ok) throw new Error(resultat.erreur ?? 'Erreur inconnue.');
+    ts.evenement.nb_groupes = ts.nbGroupes;
+    message = resultat.avertissement ?? (publier ? '✅ Teamsheet enregistrée et publiée sur Discord.' : '✅ Teamsheet enregistrée.');
+  } catch (erreur) {
+    message = '❌ ' + erreur.message;
+  }
+  dessinerTeamsheet(message);
 }
 
 function groupeInscrits(titre, groupe, cpMin) {

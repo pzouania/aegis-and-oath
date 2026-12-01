@@ -499,6 +499,85 @@ body {
 .absents { margin: 0; color: #B4CCEB; font-size: 14px; }
 .role-mini { font-size: 14px; }
 
+/* Teamsheet */
+.evenement-info-discret { margin: 0 0 8px; font-size: 13px; color: #8FA6C6; }
+.btn-teamsheet { margin-top: 14px; }
+
+.editeur { display: flex; flex-direction: column; gap: 12px; }
+.ts-entete { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.ts-outils { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ts-nb { display: inline-flex; align-items: center; gap: 8px; margin-right: 8px; }
+.ts-nb .btn-petit { min-width: 40px; font-size: 18px; padding: 4px 10px; }
+.ts-nb-texte { font-weight: 600; min-width: 80px; text-align: center; }
+.btn-petit:disabled { opacity: 0.5; cursor: not-allowed; }
+.ts-principal { background: linear-gradient(180deg, #F6D98A, #C99A3B); color: #0A1630; border-color: #C99A3B; }
+.ts-principal:hover { background: linear-gradient(180deg, #FFE7A8, #D8AA4A); }
+.ts-message { margin: 0; padding: 8px 12px; border-radius: 8px; background: rgba(79, 163, 255, 0.12); }
+
+.ts-reserve {
+  padding: 12px;
+  border: 1px dashed rgba(180, 204, 235, 0.35);
+  border-radius: 12px;
+  background: rgba(5, 12, 26, 0.5);
+}
+.ts-reserve .groupe-titre { margin-top: 0; }
+.ts-ligne-reserve { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.ts-ligne-titre { min-width: 90px; font-size: 13px; font-weight: 600; color: #B4CCEB; }
+.survol { outline: 2px solid #F2D27E; outline-offset: 2px; }
+
+.ts-joueur,
+.ts-emplacement {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 1px solid rgba(180, 204, 235, 0.25);
+  border-radius: 8px;
+  background: #0A1630;
+  color: #DCE6F5;
+  font: 400 14px 'Inter', system-ui, sans-serif;
+  cursor: grab;
+}
+.ts-joueur[aria-pressed="true"],
+.ts-emplacement.selectionne { border: 2px solid #F2D27E; background: rgba(242, 210, 126, 0.15); }
+.ts-joueur:hover,
+.ts-emplacement:hover { border-color: #F2D27E; }
+
+.ts-puce { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ts-puce img { border-radius: 5px; flex-shrink: 0; }
+.ts-nom { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ts-cp { font-size: 12px; color: #F2D27E; }
+.ts-puce.role-tank { border-left: 3px solid #6FB3FF; padding-left: 6px; }
+.ts-puce.role-heal { border-left: 3px solid #3FCF8E; padding-left: 6px; }
+.ts-puce.role-dps { border-left: 3px solid #FF7B7B; padding-left: 6px; }
+
+.ts-grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.ts-groupe {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid rgba(242, 210, 126, 0.3);
+  border-radius: 12px;
+  background: rgba(5, 12, 26, 0.5);
+}
+.ts-groupe-titre { margin: 0; font-family: 'Cinzel', Georgia, serif; font-size: 16px; color: #F2D27E; }
+.ts-compo { margin: 0 0 4px; font-size: 13px; color: #B4CCEB; }
+.ts-rangee { display: flex; gap: 6px; }
+.ts-emplacement { flex: 1; min-width: 0; text-align: left; }
+.ts-vide { color: #5F7393; font-style: italic; font-size: 13px; }
+.ts-retirer {
+  min-width: 40px;
+  border: 1px solid rgba(224, 70, 78, 0.5);
+  border-radius: 8px;
+  background: transparent;
+  color: #FFB4B8;
+  cursor: pointer;
+}
+.ts-retirer:hover { background: rgba(224, 70, 78, 0.15); }
+.ts-lecture { margin-top: 10px; }
+.ts-lecture .ts-puce { padding: 4px 0 4px 8px; }
+
 @media (max-width: 420px) {
   .ligne { grid-template-columns: 1fr; }
 }
