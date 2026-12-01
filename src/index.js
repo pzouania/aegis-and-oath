@@ -185,7 +185,22 @@ export default {
     if (url.pathname === '/admin/installer-emojis') {
       return installerEmojis(request, url, env);
     }
+    if (url.pathname === '/admin/taches') {
+      // Lance les tâches automatiques tout de suite (pour tester)
+      if (!env.ADMIN_KEY || url.searchParams.get('cle') !== env.ADMIN_KEY) {
+        return new Response('Accès refusé', { status: 403 });
+      }
+      const rapport = await tachesAutomatiques(env);
+      return new Response(rapport.join('\n') || 'Rien à faire pour le moment.', {
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+      });
+    }
     return env.ASSETS.fetch(request);
+  },
+
+  // Toutes les 5 minutes (voir "triggers" dans wrangler.jsonc)
+  async scheduled(evenementCron, env, ctx) {
+    ctx.waitUntil(tachesAutomatiques(env).then((rapport) => rapport.forEach((ligne) => console.log(ligne))));
   }
 };
 
@@ -1052,7 +1067,9 @@ async function contenuMessage(env, evenementId) {
   ];
   if (e.cp_min) lignesDescription.push(`⚠️ CP minimum conseillé : **${formaterNombre(e.cp_min)}**`);
   if (e.description) lignesDescription.push('', e.description);
+  const commence = new Date(e.debut).getTime() <= Date.now();
   if (e.annule) lignesDescription.unshift('## ❌ ÉVÉNEMENT ANNULÉ');
+  else if (commence) lignesDescription.unshift('⚔️ **L\'événement a commencé** — inscriptions closes');
   else if (e.ferme) lignesDescription.unshift('🔒 **Inscriptions fermées**');
 
   const emojis = await emojisArmes(env);
@@ -1135,7 +1152,7 @@ async function contenuMessage(env, evenementId) {
     label,
     emoji: { name: emoji },
     custom_id: `ev:${e.id}:${action}`,
-    disabled: e.ferme || e.annule
+    disabled: e.ferme || e.annule || commence
   });
 
   return {
@@ -1292,6 +1309,90 @@ function enBase64(octets) {
     binaire += String.fromCharCode(...octets.subarray(i, i + 0x8000));
   }
   return btoa(binaire);
+}
+
+// =========================================================
+// TÂCHES AUTOMATIQUES : rappels 1 h et 15 min avant, fermeture au début
+// =========================================================
+
+async function tachesAutomatiques(env) {
+  const rapport = [];
+  const maintenant = Date.now();
+  const iso = (ms) => new Date(ms).toISOString();
+  const champs = 'id,type,titre,debut,discord_channel_id,discord_message_id,inscriptions(statut,profiles(discord_id))';
+
+  // 1. Rappel 1 h avant
+  const dans1h = await supabase(
+    env,
+    `evenements?annule=is.false&rappel_60_envoye=is.false&debut=gt.${iso(maintenant)}&debut=lte.${iso(maintenant + 60 * 60000)}&select=${champs}`
+  );
+  for (const e of dans1h) {
+    // Événement créé moins de 15 min avant : un seul rappel
+    const moinsDe15 = new Date(e.debut).getTime() - maintenant <= 15 * 60000;
+    await envoyerRappel(env, e, moinsDe15 ? 15 : 60);
+    await modifierEvenement(env, e.id, moinsDe15 ? { rappel_60_envoye: true, rappel_15_envoye: true } : { rappel_60_envoye: true });
+    rapport.push(`Rappel 1 h : ${e.titre}`);
+  }
+
+  // 2. Rappel 15 min avant
+  const dans15 = await supabase(
+    env,
+    `evenements?annule=is.false&rappel_15_envoye=is.false&debut=gt.${iso(maintenant)}&debut=lte.${iso(maintenant + 15 * 60000)}&select=${champs}`
+  );
+  for (const e of dans15) {
+    await envoyerRappel(env, e, 15);
+    await modifierEvenement(env, e.id, { rappel_60_envoye: true, rappel_15_envoye: true });
+    rapport.push(`Rappel 15 min : ${e.titre}`);
+  }
+
+  // 3. Début de l'événement : on ferme les inscriptions et on met à jour l'annonce
+  const commences = await supabase(
+    env,
+    `evenements?annule=is.false&ferme=is.false&debut=lte.${iso(maintenant)}&debut=gte.${iso(maintenant - 24 * 3600000)}&select=id,titre`
+  );
+  for (const e of commences) {
+    await modifierEvenement(env, e.id, { ferme: true });
+    await rafraichirMessage(env, e.id);
+    rapport.push(`Inscriptions fermées : ${e.titre}`);
+  }
+
+  return rapport;
+}
+
+// Poste un rappel en réponse à l'annonce, en mentionnant les inscrits
+async function envoyerRappel(env, e, minutes) {
+  if (!e.discord_channel_id) return;
+
+  const t = Math.floor(new Date(e.debut).getTime() / 1000);
+  const ids = (statuts) =>
+    (e.inscriptions ?? [])
+      .filter((i) => statuts.includes(i.statut))
+      .map((i) => premier(i.profiles)?.discord_id)
+      .filter(Boolean);
+  const mentions = (liste) => liste.map((id) => `<@${id}>`).join(' ');
+
+  const inscrits = ids(['present', 'retard']);
+  const bench = ids(['banc']);
+  const indecis = minutes === 60 ? ids(['peut_etre']) : [];
+
+  const lignes = [
+    `${minutes === 15 ? '🔔' : '⏰'} ${ICONES_EVENEMENT[e.type] ?? '📌'} **${e.titre}** commence <t:${t}:R> (à <t:${t}:t>) !`
+  ];
+  if (inscrits.length) lignes.push(`⚔️ Inscrits : ${mentions(inscrits)}`);
+  if (bench.length) lignes.push(`🪑 Bench : ${mentions(bench)}`);
+  if (indecis.length) lignes.push(`❓ Toujours indécis : ${mentions(indecis)} — confirmez avec les boutons !`);
+  if (!inscrits.length && !bench.length) lignes.push('_Personne n\'est encore inscrit._');
+
+  let contenu = lignes.join('\n');
+  if (contenu.length > 1990) contenu = contenu.slice(0, 1985) + '…';
+
+  const destinataires = [...inscrits, ...bench, ...indecis].slice(0, 100);
+  const r = await discord(env, `/channels/${e.discord_channel_id}/messages`, 'POST', {
+    content: contenu,
+    message_reference: e.discord_message_id ? { message_id: e.discord_message_id, fail_if_not_exists: false } : undefined,
+    allowed_mentions: { users: destinataires }
+  });
+  if (!r.ok) console.error('Rappel impossible', e.titre, r.status, await r.text());
 }
 
 // Met à jour l'annonce Discord d'un événement (après une action d'un officier)
