@@ -501,8 +501,11 @@ async function chargerRoster() {
   }
 
   nomGuilde = premier(data[0].guildes)?.nom ?? 'Ma guilde';
+  monRole = data.find((m) => m.profil_id === profilId)?.role ?? null;
   await chargerDonneesStats();
-  for (const m of membresRoster) m.presence = tauxPresence(m, 30).taux;
+  // Colonne Présence : réservée au staff
+  document.querySelector('[data-tri="presence"]').closest('th').hidden = !estStaff();
+  for (const m of membresRoster) m.presence = estStaff() ? tauxPresence(m, 30).taux : null;
   afficherRoster();
   membreDeGuilde = true;
   document.getElementById('stats-vide').hidden = true;
@@ -556,6 +559,7 @@ function afficherRoster() {
       m.maj ? new Date(m.maj).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : '—'
     );
 
+    tdPresence.hidden = !estStaff();
     tr.append(tdPseudo, tdClasse, tdArmes, tdCp, tdPresence, tdRole, tdMaj);
     rosterLignes.append(tr);
   }
@@ -637,48 +641,31 @@ function classePresence(taux) {
   return taux >= 75 ? 'presence-haute' : taux >= 40 ? 'presence-moyenne' : 'presence-basse';
 }
 
-function afficherStatistiques() {
+let statsGuilde = null; // résultat de la fonction statistiques_guilde (chiffres globaux, courbe, podium)
+
+async function afficherStatistiques() {
   if (!membreDeGuilde) return;
   document.getElementById('stats-contenu').hidden = false;
   document.getElementById('stats-guilde').textContent = nomGuilde;
 
-  const maintenant = Date.now();
-  const debut = maintenant - periodeStats * 86400000;
-  const evenements = donneesStats.evenements.filter((e) => new Date(e.debut).getTime() >= debut);
-  const pointes = evenements.filter((e) => e.presences_pointees);
-  const participationMoyenne = pointes.length
-    ? Math.round(pointes.reduce((n, e) => n + (e.presences ?? []).filter((p) => p.venu).length, 0) / pointes.length)
-    : null;
+  const { data, error } = await supabase.rpc('statistiques_guilde', { p_jours: periodeStats });
+  statsGuilde = error ? null : data;
+  const g = statsGuilde ?? { evenements: 0, pointes: 0, presents_moyens: null, par_type: {}, podium: [], courbe_cp: [] };
 
-  // CP moyen de la guilde, jour par jour (membres actuels, avec leur dernier CP connu ce jour-là)
-  const membresIds = new Set(membresRoster.map((m) => m.profilId));
-  const parMembre = new Map();
-  for (const h of donneesStats.historique) {
-    if (!membresIds.has(h.profilId)) continue;
-    if (!parMembre.has(h.profilId)) parMembre.set(h.profilId, []);
-    parMembre.get(h.profilId).push(h);
-  }
-  const premierJour = Math.max(debut, Math.min(...donneesStats.historique.map((h) => h.date), maintenant));
-  const points = [];
-  for (let t = premierJour; t <= maintenant + 1; t += 86400000) {
-    const fin = Math.min(t + 86400000, maintenant);
-    const valeurs = [];
-    for (const liste of parMembre.values()) {
-      const derniere = liste.filter((h) => h.date <= fin).at(-1);
-      if (derniere) valeurs.push(derniere.cp);
-    }
-    if (valeurs.length) points.push({ cp: Math.round(valeurs.reduce((a, b) => a + b, 0) / valeurs.length), date: fin });
-  }
+  // Courbe du CP moyen de la guilde (calculée par la base, sans exposer le CP de chacun)
+  const maintenant = Date.now();
+  const points = (g.courbe_cp ?? []).map((p) => ({ cp: p.cp, date: Math.min(new Date(p.jour + 'T23:59:00').getTime(), maintenant) }));
   const cpMoyen = points.at(-1)?.cp ?? 0;
   const ecartCp = points.length ? cpMoyen - points[0].cp : 0;
+  if (points.length) points.push({ cp: cpMoyen, date: points.at(-1).date + 60000 }); // dernier point visible
 
   // Chiffres clés
   const chiffres = document.getElementById('stats-chiffres');
   chiffres.replaceChildren();
   for (const [valeur, libelle] of [
-    [String(evenements.length), 'Événements'],
-    [String(pointes.length), 'Présences pointées'],
-    [participationMoyenne === null ? '—' : String(participationMoyenne), 'Présents en moyenne'],
+    [String(g.evenements), 'Événements'],
+    [String(g.pointes), 'Présences pointées'],
+    [g.presents_moyens === null ? '—' : String(g.presents_moyens), 'Présents en moyenne'],
     [formaterNombre(cpMoyen), 'CP moyen'],
     [(ecartCp > 0 ? '+' : ecartCp < 0 ? '−' : '') + formaterNombre(Math.abs(ecartCp)), 'CP moyen sur la période']
   ]) {
@@ -687,10 +674,9 @@ function afficherStatistiques() {
     chiffres.append(stat);
   }
 
-  // Courbe du CP moyen
   const zoneGraphique = document.getElementById('stats-graphique');
-  if (points.length >= 1) {
-    zoneGraphique.replaceChildren(graphiqueEscalier(points.length === 1 ? [points[0], { ...points[0], date: maintenant }] : points, 'CP moyen de la guilde'));
+  if (points.length) {
+    zoneGraphique.replaceChildren(graphiqueEscalier(points, 'CP moyen de la guilde'));
   } else {
     zoneGraphique.replaceChildren(element('p', 'absents', "Pas encore d'historique de CP."));
   }
@@ -698,7 +684,7 @@ function afficherStatistiques() {
   // Événements par type
   const types = document.getElementById('stats-types');
   types.replaceChildren();
-  const parType = Object.keys(ICONES_EVENEMENT).map((t) => [t, evenements.filter((e) => e.type === t).length]).filter(([, n]) => n);
+  const parType = Object.keys(ICONES_EVENEMENT).map((t) => [t, g.par_type?.[t] ?? 0]).filter(([, n]) => n);
   const maxType = Math.max(1, ...parType.map(([, n]) => n));
   for (const [type, n] of parType) {
     const ligne = element('div', 'barre-ligne');
@@ -712,21 +698,24 @@ function afficherStatistiques() {
   }
   if (!parType.length) types.append(element('p', 'absents', 'Aucun événement sur la période.'));
 
-  // Assiduité
-  const lignes = membresRoster
-    .map((m) => ({ m, ...tauxPresence(m, periodeStats) }))
-    .sort((a, b) => (b.taux ?? -1) - (a.taux ?? -1) || b.venus - a.venus || a.m.pseudo.localeCompare(b.m.pseudo, 'fr'));
-
+  // Podium (visible par tous)
   const podium = document.getElementById('stats-podium');
   podium.replaceChildren();
   const medailles = ['🥇', '🥈', '🥉', '4.', '5.'];
-  lignes.filter((l) => l.total > 0 && l.venus > 0).slice(0, 5).forEach((l, i) => {
+  (g.podium ?? []).forEach((l, i) => {
     const li = element('li');
-    li.append(element('span', 'podium-rang', medailles[i]), element('strong', '', l.m.pseudo),
+    li.append(element('span', 'podium-rang', medailles[i]), element('strong', '', l.pseudo),
       element('span', 'podium-taux ' + classePresence(l.taux), `${l.taux} % (${l.venus}/${l.total})`));
     podium.append(li);
   });
   if (!podium.children.length) podium.append(element('li', 'absents', 'Aucune présence pointée sur la période.'));
+
+  // Assiduité : tableau complet pour le staff, seulement la sienne pour un membre
+  const titreAssiduite = document.getElementById('stats-titre-assiduite');
+  const lignes = (estStaff() ? membresRoster : membresRoster.filter((m) => m.profilId === profilId))
+    .map((m) => ({ m, ...tauxPresence(m, periodeStats) }))
+    .sort((a, b) => (b.taux ?? -1) - (a.taux ?? -1) || b.venus - a.venus || a.m.pseudo.localeCompare(b.m.pseudo, 'fr'));
+  titreAssiduite.textContent = estStaff() ? 'Assiduité des membres' : 'Mon assiduité';
 
   const corps = document.getElementById('stats-assiduite');
   corps.replaceChildren();
@@ -757,7 +746,24 @@ function afficherStatistiques() {
 
 const CHAMPS_EVENEMENT =
   'id, type, titre, description, debut, cp_min, limite_tank, limite_heal, limite_dps, ferme, nb_groupes, noms_groupes, presences_pointees, presences(profil_id, venu), ' +
-  'inscriptions(profil_id, statut, role, inscrit_le, groupe, place, profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, cp)))';
+  'inscriptions(profil_id, statut, role, inscrit_le, profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, cp)))';
+
+const estStaff = () => monRole === 'chef' || monRole === 'officier';
+
+// Ajoute les places de la teamsheet (visibles par le staff, et par tous une fois publiée)
+async function ajouterTeamsheets(evenements) {
+  if (!evenements.length) return;
+  const { data, error } = await supabase.rpc('teamsheets', { p_evenements: evenements.map((e) => e.id) });
+  if (error) return;
+  const places = new Map(data.map((t) => [`${t.evenement_id}:${t.profil_id}`, t]));
+  for (const e of evenements) {
+    for (const i of e.inscriptions ?? []) {
+      const t = places.get(`${e.id}:${i.profil_id}`);
+      i.groupe = t?.groupe ?? null;
+      i.place = t?.place ?? null;
+    }
+  }
+}
 
 async function chargerEvenements() {
   if (!membreDeGuilde) return;
@@ -783,6 +789,7 @@ async function chargerEvenements() {
     afficherErreur('Impossible de charger les événements : ' + error.message);
     return;
   }
+  await ajouterTeamsheets(data);
 
   if (modeEvenements === 'liste') {
     zoneCalendrier.hidden = true;
@@ -1014,12 +1021,14 @@ function carteEvenement(e) {
   // Présences (une fois l'événement commencé)
   const commence = debutMs <= Date.now();
   if (commence && e.presences_pointees) {
+    // Les membres ne reçoivent que leur propre présence ; le staff reçoit toute la guilde
     const presences = e.presences ?? [];
     const venus = presences.filter((p) => p.venu).length;
     const ma = presences.find((p) => p.profil_id === profilId);
-    carte.append(element('p', 'evenement-presences',
-      `📋 Présences pointées : ${venus} joueur${venus > 1 ? 's' : ''} présent${venus > 1 ? 's' : ''}` +
-        (ma ? (ma.venu ? ' · ✅ tu étais présent' : ' · ❌ tu étais absent') : '')));
+    const monStatut = ma ? (ma.venu ? '✅ tu étais présent' : '❌ tu étais absent') : 'tu n\'étais pas pointé';
+    carte.append(element('p', 'evenement-presences', estStaff()
+      ? `📋 Présences pointées : ${venus} joueur${venus > 1 ? 's' : ''} présent${venus > 1 ? 's' : ''} · ${monStatut}`
+      : `📋 Présences pointées · ${monStatut}`));
   }
 
   if (monRole === 'chef' || monRole === 'officier') {
