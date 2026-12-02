@@ -131,6 +131,15 @@ const COMMANDES = [
     ]
   },
   {
+    name: 'teamsheet',
+    description: "Construire la teamsheet d'un événement (chef, officiers)",
+    type: 1,
+    contexts: [0],
+    options: [
+      { type: 3, name: 'evenement', description: "L'événement", required: true, autocomplete: true }
+    ]
+  },
+  {
     name: 'guilde',
     description: 'Gérer la guilde du serveur',
     type: 1,
@@ -266,6 +275,7 @@ async function gererInteraction(request, env) {
       if (nom === 'guilde') return json(await commandeGuilde(interaction, env));
       if (nom === 'roster') return json(await commandeRoster(interaction, env));
       if (nom === 'event') return json(await commandeEvent(interaction, env));
+      if (nom === 'teamsheet') return json(await commandeTeamsheet(interaction, env));
       return json(reponse('Commande inconnue.', true));
     } catch (erreur) {
       console.error(erreur);
@@ -276,7 +286,18 @@ async function gererInteraction(request, env) {
   // Clic sur un bouton (inscription à un événement)
   if (interaction.type === 3) {
     try {
+      if ((interaction.data.custom_id ?? '').startsWith('ts:')) return json(await composantTeamsheet(interaction, env));
       return json(await clicBouton(interaction, env));
+    } catch (erreur) {
+      console.error(erreur);
+      return json(reponse('⚠️ Une erreur est survenue. Réessaie dans un instant.', true));
+    }
+  }
+
+  // Formulaire (renommage d'un groupe de la teamsheet)
+  if (interaction.type === 5) {
+    try {
+      return json(await formulaireTeamsheet(interaction, env));
     } catch (erreur) {
       console.error(erreur);
       return json(reponse('⚠️ Une erreur est survenue. Réessaie dans un instant.', true));
@@ -1775,6 +1796,309 @@ function enBase64(octets) {
 }
 
 // =========================================================
+// ÉDITEUR DE TEAMSHEET DANS DISCORD (/teamsheet)
+// custom_id des composants : "ts:<evenement>:<action>[:<groupe>]"
+// =========================================================
+
+async function commandeTeamsheet(interaction, env) {
+  const id = interaction.data.options?.find((o) => o.name === 'evenement')?.value;
+  const controle = await controleTeamsheet(interaction, env, id);
+  if (controle.erreur) return reponse(controle.erreur, true);
+  return { type: 4, data: await vueEditeurTeamsheet(env, id) };
+}
+
+// Vérifie l'événement et les droits (chef, officiers, admins du serveur)
+async function controleTeamsheet(interaction, env, evenementId) {
+  const guilde = await trouverGuildeServeur(env, interaction.guild_id);
+  if (!guilde) return { erreur: "Ce serveur n'a pas encore de guilde." };
+  const evenement = await trouverEvenement(env, evenementId, guilde.id);
+  if (!evenement) return { erreur: 'Événement introuvable. Choisis-le dans la liste proposée.' };
+  const profil = await trouverProfil(env, idAuteur(interaction));
+  if (!estOrganisateur(interaction, profil, guilde)) {
+    return { erreur: 'Seuls le chef, les officiers et les administrateurs du serveur peuvent modifier la teamsheet.' };
+  }
+  return { guilde, evenement, profil };
+}
+
+// Données de la teamsheet : joueurs éligibles (présents, retards, bench) et placements
+async function etatTeamsheet(env, evenementId) {
+  const e = (await supabase(
+    env,
+    `evenements?id=eq.${evenementId}&select=id,titre,type,debut,nb_groupes,noms_groupes,` +
+      'inscriptions(profil_id,statut,role,groupe,place,profiles(personnages(pseudo_jeu,arme_1,arme_2,cp)))'
+  ))[0];
+  const joueurs = (e.inscriptions ?? [])
+    .filter((i) => ['present', 'retard', 'banc'].includes(i.statut))
+    .map((i) => {
+      const perso = premier(premier(i.profiles)?.personnages);
+      return {
+        profilId: i.profil_id, statut: i.statut, role: i.role, groupe: i.groupe, place: i.place,
+        nom: perso?.pseudo_jeu ?? '?', arme1: perso?.arme_1, arme2: perso?.arme_2, cp: perso?.cp ?? 0
+      };
+    });
+  const placements = new Map(joueurs.filter((j) => j.groupe).map((j) => [j.profilId, { groupe: j.groupe, place: j.place }]));
+  return { e, joueurs, placements, nb: e.nb_groupes ?? 4, noms: [...(e.noms_groupes ?? [])] };
+}
+
+async function sauverEtat(env, etat) {
+  await supabase(env, 'rpc/enregistrer_teamsheet', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_evenement: etat.e.id,
+      p_nb_groupes: etat.nb,
+      p_noms: Array.from({ length: etat.nb }, (_, k) => (etat.noms[k] ?? '').trim().slice(0, 30)),
+      p_placements: [...etat.placements].map(([profil_id, p]) => ({ profil_id, groupe: p.groupe, place: p.place }))
+    })
+  });
+}
+
+const nomDuGroupe = (noms, g) => (noms[g - 1] ?? '').trim() || `Groupe ${g}`;
+
+// Message d'édition (visible seulement par l'officier) : aperçu + menus + boutons
+async function vueEditeurTeamsheet(env, evenementId, groupe = null, note = '') {
+  const etat = await etatTeamsheet(env, evenementId);
+  const { e, joueurs, placements, nb, noms } = etat;
+  const emojis = await emojisArmes(env);
+  const ICONES_STATUT = { retard: ' ⏰', banc: ' 🪑', present: '' };
+
+  const fields = [];
+  for (let g = 1; g <= nb; g++) {
+    const membres = joueurs.filter((j) => placements.get(j.profilId)?.groupe === g)
+      .sort((a, b) => placements.get(a.profilId).place - placements.get(b.profilId).place);
+    fields.push({
+      name: `${g === groupe ? '✏️ ' : ''}${nomDuGroupe(noms, g)} (${membres.length}/6)`,
+      value: couper(membres.map((j) => `${ICONES_CLASSES[j.role] ?? '❔'} ${j.nom}${ICONES_STATUT[j.statut]}`), 1024) || '—',
+      inline: true
+    });
+  }
+  const libres = joueurs.filter((j) => !placements.has(j.profilId));
+  fields.push({
+    name: `Non assignés (${libres.length})`,
+    value: (() => {
+      const texte = libres.map((j) => `${ICONES_CLASSES[j.role] ?? '❔'} ${j.nom}`).join(', ');
+      return texte.length > 1000 ? texte.slice(0, 1000) + '…' : texte || '—';
+    })(),
+    inline: false
+  });
+
+  const embed = {
+    title: `🧩 Teamsheet — ${e.titre}`,
+    description: groupe
+      ? `Modification de **${nomDuGroupe(noms, groupe)}** : coche ses joueurs dans le menu (6 maximum).`
+      : 'Choisis un groupe à modifier, ou utilise les boutons. Les changements sont enregistrés tout de suite.',
+    color: COULEUR_OR,
+    fields: fields.slice(0, 25),
+    footer: { text: note || 'Visible seulement par toi · Aussi modifiable sur le site' }
+  };
+
+  const id = e.id;
+  const btn = (action, label, emoji, style = 2, disabled = false) =>
+    ({ type: 2, style, label, emoji: { name: emoji }, custom_id: `ts:${id}:${action}`, disabled });
+
+  let components;
+  if (groupe) {
+    // Menu de sélection des joueurs du groupe : ses membres actuels + les joueurs libres (25 maximum)
+    const membres = joueurs.filter((j) => placements.get(j.profilId)?.groupe === groupe);
+    const ordre = { Tank: 0, Heal: 1, DPS: 2 };
+    const candidats = [
+      ...membres,
+      ...libres.sort((a, b) => (ordre[a.role] ?? 9) - (ordre[b.role] ?? 9) || b.cp - a.cp)
+    ].slice(0, 25);
+    const options = candidats.map((j) => {
+      const option = {
+        label: `${j.nom} — ${j.role ?? '?'} · ${formaterNombre(j.cp)} CP`.slice(0, 100),
+        value: j.profilId,
+        description: j.statut === 'retard' ? 'En retard' : j.statut === 'banc' ? 'Bench' : undefined,
+        default: membres.includes(j)
+      };
+      const tag = iconeCombo(emojis, j.arme1, j.arme2);
+      const m = /^<:(\w+):(\d+)>$/.exec(tag);
+      option.emoji = m ? { name: m[1], id: m[2] } : { name: ICONES_CLASSES[j.role] ?? '❔' };
+      return option;
+    });
+
+    components = [];
+    if (options.length) {
+      components.push({
+        type: 1,
+        components: [{
+          type: 3,
+          custom_id: `ts:${id}:membres:${groupe}`,
+          placeholder: libres.length + membres.length > 25 ? 'Joueurs du groupe (25 premiers disponibles)' : 'Joueurs du groupe',
+          min_values: 0,
+          max_values: Math.min(6, options.length),
+          options
+        }]
+      });
+    }
+    components.push({
+      type: 1,
+      components: [
+        { ...btn(`renommer:${groupe}`, 'Renommer', '✏️') },
+        { ...btn(`vider:${groupe}`, 'Vider ce groupe', '🧹') },
+        { ...btn('retour', 'Retour', '⬅️') }
+      ]
+    });
+  } else {
+    components = [
+      {
+        type: 1,
+        components: [{
+          type: 3,
+          custom_id: `ts:${id}:groupe`,
+          placeholder: 'Choisir un groupe à modifier',
+          options: Array.from({ length: nb }, (_, k) => {
+            const n = joueurs.filter((j) => placements.get(j.profilId)?.groupe === k + 1).length;
+            return { label: `${nomDuGroupe(noms, k + 1)} (${n}/6)`.slice(0, 100), value: String(k + 1) };
+          })
+        }]
+      },
+      {
+        type: 1,
+        components: [
+          btn('auto', 'Répartition auto', '⚡'),
+          btn('plus', 'Groupe', '➕', 2, nb >= 20),
+          btn('moins', 'Groupe', '➖', 2, nb <= 1),
+          btn('toutvider', 'Tout vider', '🧹')
+        ]
+      },
+      {
+        type: 1,
+        components: [
+          btn('publier', 'Publier', '📣', 1),
+          btn('publiermention', 'Publier + mentions', '🔔', 3),
+          btn('retour', 'Actualiser', '🔄')
+        ]
+      }
+    ];
+  }
+
+  return { embeds: [embed], components, flags: 64, allowed_mentions: { parse: [] } };
+}
+
+// Clic sur un menu ou un bouton de l'éditeur
+async function composantTeamsheet(interaction, env) {
+  const [, evenementId, action, param] = interaction.data.custom_id.split(':');
+  const controle = await controleTeamsheet(interaction, env, evenementId);
+  if (controle.erreur) return reponse(controle.erreur, true);
+
+  const maj = async (groupe = null, note = '') => ({ type: 7, data: await vueEditeurTeamsheet(env, evenementId, groupe, note) });
+
+  if (action === 'retour') return maj();
+  if (action === 'groupe') return maj(Number(interaction.data.values?.[0]));
+
+  // Renommer : ouvre un petit formulaire Discord
+  if (action === 'renommer') {
+    const etat = await etatTeamsheet(env, evenementId);
+    const g = Number(param);
+    return {
+      type: 9,
+      data: {
+        custom_id: `tsm:${evenementId}:${g}`,
+        title: `Nom du groupe ${g}`.slice(0, 45),
+        components: [{
+          type: 1,
+          components: [{
+            type: 4, custom_id: 'nom', label: 'Nom du groupe', style: 1,
+            min_length: 0, max_length: 30, required: false,
+            value: (etat.noms[g - 1] ?? '').slice(0, 30) || undefined,
+            placeholder: `Groupe ${g}`
+          }]
+        }]
+      }
+    };
+  }
+
+  if (action === 'publier' || action === 'publiermention') {
+    const resultat = await publierTeamsheet(env, evenementId, action === 'publiermention');
+    return maj(null, resultat.ok
+      ? (action === 'publiermention' ? '✅ Publiée avec les mentions des joueurs.' : '✅ Teamsheet publiée.')
+      : `⚠️ Publication impossible : ${resultat.raison}.`);
+  }
+
+  // Les actions suivantes modifient la teamsheet
+  const etat = await etatTeamsheet(env, evenementId);
+  let groupeAffiche = null;
+  let note = '';
+
+  if (action === 'membres') {
+    const g = Number(param);
+    const choisis = (interaction.data.values ?? []).slice(0, 6);
+    const eligibles = new Set(etat.joueurs.map((j) => j.profilId));
+    for (const [pid, p] of etat.placements) if (p.groupe === g) etat.placements.delete(pid);
+    let place = 1;
+    for (const pid of choisis) {
+      if (!eligibles.has(pid)) continue;
+      etat.placements.set(pid, { groupe: g, place: place++ });
+    }
+    groupeAffiche = g;
+    note = `✅ ${nomDuGroupe(etat.noms, g)} mis à jour.`;
+  } else if (action === 'vider') {
+    const g = Number(param);
+    for (const [pid, p] of etat.placements) if (p.groupe === g) etat.placements.delete(pid);
+    groupeAffiche = g;
+  } else if (action === 'toutvider') {
+    etat.placements.clear();
+    note = '🧹 Teamsheet vidée.';
+  } else if (action === 'plus') {
+    etat.nb = Math.min(20, etat.nb + 1);
+  } else if (action === 'moins') {
+    etat.nb = Math.max(1, etat.nb - 1);
+    for (const [pid, p] of etat.placements) if (p.groupe > etat.nb) etat.placements.delete(pid);
+  } else if (action === 'auto') {
+    repartitionAutoServeur(etat);
+    note = '⚡ Répartition proposée. Ajuste les groupes si besoin.';
+  } else {
+    return reponse('Action inconnue.', true);
+  }
+
+  await sauverEtat(env, etat);
+  return maj(groupeAffiche, note);
+}
+
+// Formulaire de renommage envoyé
+async function formulaireTeamsheet(interaction, env) {
+  const [prefixe, evenementId, g] = (interaction.data.custom_id ?? '').split(':');
+  if (prefixe !== 'tsm') return reponse('Formulaire inconnu.', true);
+  const controle = await controleTeamsheet(interaction, env, evenementId);
+  if (controle.erreur) return reponse(controle.erreur, true);
+
+  const nom = interaction.data.components?.[0]?.components?.[0]?.value ?? '';
+  const etat = await etatTeamsheet(env, evenementId);
+  const numero = Number(g);
+  while (etat.noms.length < etat.nb) etat.noms.push('');
+  etat.noms[numero - 1] = nom.trim().slice(0, 30);
+  await sauverEtat(env, etat);
+  return { type: 7, data: await vueEditeurTeamsheet(env, evenementId, numero, `✏️ Groupe renommé en « ${nomDuGroupe(etat.noms, numero)} ».`) };
+}
+
+// Même règle que le site : 1 tank et 1 heal par groupe en priorité, puis les DPS ; le bench reste libre
+function repartitionAutoServeur(etat) {
+  const aPlacer = etat.joueurs.filter((j) => j.statut !== 'banc');
+  etat.nb = Math.min(20, Math.max(etat.nb, Math.ceil(aPlacer.length / 6)));
+  etat.placements.clear();
+  const tailles = Array(etat.nb).fill(0);
+  const ajouter = (j, g) => { tailles[g]++; etat.placements.set(j.profilId, { groupe: g + 1, place: tailles[g] }); };
+  const parCp = (role) => aPlacer.filter((j) => j.role === role).sort((a, b) => b.cp - a.cp);
+
+  for (const role of ['Tank', 'Heal']) {
+    let tour = 0;
+    for (const j of parCp(role)) {
+      for (let essai = 0; essai < etat.nb; essai++) {
+        const g = (tour + essai) % etat.nb;
+        if (tailles[g] < 6) { ajouter(j, g); tour = g + 1; break; }
+      }
+    }
+  }
+  const autres = aPlacer.filter((j) => j.role !== 'Tank' && j.role !== 'Heal').sort((a, b) => b.cp - a.cp);
+  for (const j of autres) {
+    let meilleur = -1;
+    for (let g = 0; g < etat.nb; g++) if (tailles[g] < 6 && (meilleur < 0 || tailles[g] < tailles[meilleur])) meilleur = g;
+    if (meilleur >= 0) ajouter(j, meilleur);
+  }
+}
+
+// =========================================================
 // TÂCHES AUTOMATIQUES : rappels 1 h et 15 min avant, fermeture 30 min avant
 // =========================================================
 
@@ -1872,8 +2196,10 @@ async function autocompletion(interaction, env) {
   const guilde = await trouverGuildeServeur(env, interaction.guild_id);
   if (!guilde) return { type: 8, data: { choices: [] } };
 
-  const sous = interaction.data.options?.[0];
-  const saisie = (sous?.options?.find((o) => o.focused)?.value ?? '').toLowerCase();
+  // Champ en cours de saisie : dans une sous-commande (/event …) ou directement (/teamsheet)
+  const options = interaction.data.options ?? [];
+  const champ = options.find((o) => o.focused) ?? options[0]?.options?.find((o) => o.focused);
+  const saisie = (champ?.value ?? '').toLowerCase();
 
   const evenements = await supabase(
     env,
