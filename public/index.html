@@ -248,6 +248,30 @@
 
         <p class="aide">Le bot doit pouvoir voir ces salons, y envoyer des messages et intégrer des liens.</p>
 
+        <h2 class="sous-titre reglages-section">🎙️ Shotcaller</h2>
+
+        <label for="reglage-role-shotcaller">Rôle Discord des shotcallers</label>
+        <select id="reglage-role-shotcaller"></select>
+        <p class="aide">Leur voix est relayée depuis le QG ; avec le staff, ils peuvent lancer le relais et déplacer les joueurs.</p>
+
+        <div class="ligne">
+          <div>
+            <label for="reglage-salon-qg">Salon vocal QG</label>
+            <select id="reglage-salon-qg"></select>
+          </div>
+          <div>
+            <label for="reglage-salon-reserve">Salon vocal Réserve</label>
+            <select id="reglage-salon-reserve"></select>
+          </div>
+        </div>
+        <p class="aide">Le bench et les joueurs non placés dans un groupe vont dans la Réserve.</p>
+
+        <fieldset class="classes">
+          <legend>Salons vocaux des groupes de la teamsheet</legend>
+          <div id="reglage-salons-groupes" class="grille-groupes"></div>
+        </fieldset>
+        <p class="aide">Le bot a besoin de la permission « Déplacer des membres » sur ces salons.</p>
+
         <button id="btn-reglages" class="btn btn-or" type="submit">Enregistrer les réglages</button>
         <p id="reglages-message" class="succes" role="status" hidden></p>
       </form>

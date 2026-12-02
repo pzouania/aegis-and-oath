@@ -235,6 +235,10 @@ body {
   gap: 12px;
 }
 
+.reglages-section { margin-top: 28px; }
+.grille-groupes { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.ts-message { white-space: pre-line; }
+
 /* Choix de la classe */
 .classes { margin: 0; padding: 0; border: none; }
 .classes legend { padding: 0; margin-bottom: 6px; }

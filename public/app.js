@@ -95,6 +95,9 @@ const boutonsOnglets = [...document.querySelectorAll('[role="tab"]')];
 const ongletsVisibles = () => ONGLETS.filter((n) => !document.getElementById('tab-' + n).hidden);
 
 function ouvrirOnglet(nom, focus = false) {
+  // Onglet pas (encore) disponible, ex. Réglages avant de connaître le rôle : on affiche Personnage
+  // sans effacer l'adresse, pour l'ouvrir dès que le rôle est chargé
+  const demande = nom;
   if (!ongletsVisibles().includes(nom)) nom = 'perso';
   if (nom === 'reglages') chargerReglages();
   if (nom === 'stats') afficherStatistiques();
@@ -107,7 +110,7 @@ function ouvrirOnglet(nom, focus = false) {
     // Sur téléphone, la barre d'onglets défile : on garde l'onglet actif visible
     if (actif) bouton.parentElement.scrollLeft = Math.max(0, bouton.offsetLeft - 12);
   }
-  if (location.hash !== '#' + nom) history.replaceState(null, '', '#' + nom);
+  if (nom === demande && location.hash !== '#' + nom) history.replaceState(null, '', '#' + nom);
 }
 
 for (const bouton of boutonsOnglets) {
@@ -1149,7 +1152,8 @@ async function appelApi(chemin, methode = 'GET', corps) {
 }
 
 // Remplit une liste déroulante avec les salons, regroupés par catégorie
-function remplirSalons(select, salons, valeur, optionVide) {
+function remplirSalons(select, salons, valeur, optionVide, type = 'texte') {
+  salons = salons.filter((c) => (c.type ?? 'texte') === type);
   select.replaceChildren();
   if (optionVide) select.append(new Option(optionVide, ''));
   const parCategorie = new Map();
@@ -1160,7 +1164,7 @@ function remplirSalons(select, salons, valeur, optionVide) {
   for (const [categorie, liste] of parCategorie) {
     const groupe = document.createElement('optgroup');
     groupe.label = categorie || 'Sans catégorie';
-    for (const c of liste) groupe.append(new Option(`# ${c.nom}`, c.id));
+    for (const c of liste) groupe.append(new Option(`${type === 'vocal' ? '🔊' : '#'} ${c.nom}`, c.id));
     select.append(groupe);
   }
   select.value = valeur ?? '';
@@ -1175,9 +1179,29 @@ async function chargerReglages() {
   if (monRole !== 'chef') return;
   messageReglages.hidden = true;
   try {
-    const { salons, salon_evenements_id, salon_teamsheet_id } = await appelApi('/api/salons');
-    remplirSalons(document.getElementById('reglage-salon-evenements'), salons, salon_evenements_id, 'Aucun (à choisir à chaque fois)');
-    remplirSalons(document.getElementById('reglage-salon-teamsheet'), salons, salon_teamsheet_id, "Sous l'annonce de l'événement");
+    const r = await appelApi('/api/salons');
+    remplirSalons(document.getElementById('reglage-salon-evenements'), r.salons, r.salon_evenements_id, 'Aucun (à choisir à chaque fois)');
+    remplirSalons(document.getElementById('reglage-salon-teamsheet'), r.salons, r.salon_teamsheet_id, "Sous l'annonce de l'événement");
+
+    const selRole = document.getElementById('reglage-role-shotcaller');
+    selRole.replaceChildren(new Option('Aucun', ''));
+    for (const role of r.roles ?? []) selRole.append(new Option(`@${role.nom}`, role.id));
+    selRole.value = r.role_shotcaller_id ?? '';
+    remplirSalons(document.getElementById('reglage-salon-qg'), r.salons, r.salon_qg_id, 'Aucun', 'vocal');
+    remplirSalons(document.getElementById('reglage-salon-reserve'), r.salons, r.salon_reserve_id, 'Aucun', 'vocal');
+
+    const zoneGroupes = document.getElementById('reglage-salons-groupes');
+    zoneGroupes.replaceChildren();
+    for (let g = 1; g <= 8; g++) {
+      const bloc = element('div');
+      const label = element('label', '', `Groupe ${g}`);
+      label.htmlFor = `reglage-groupe-${g}`;
+      const select = document.createElement('select');
+      select.id = `reglage-groupe-${g}`;
+      remplirSalons(select, r.salons, r.salons_groupes?.[g - 1] ?? '', 'Aucun', 'vocal');
+      bloc.append(label, select);
+      zoneGroupes.append(bloc);
+    }
   } catch (erreur) {
     afficherErreur('Impossible de charger les salons : ' + erreur.message);
   }
@@ -1190,7 +1214,11 @@ formReglages.addEventListener('submit', async (event) => {
   try {
     await appelApi('/api/reglages', 'POST', {
       salon_evenements_id: document.getElementById('reglage-salon-evenements').value,
-      salon_teamsheet_id: document.getElementById('reglage-salon-teamsheet').value
+      salon_teamsheet_id: document.getElementById('reglage-salon-teamsheet').value,
+      role_shotcaller_id: document.getElementById('reglage-role-shotcaller').value,
+      salon_qg_id: document.getElementById('reglage-salon-qg').value,
+      salon_reserve_id: document.getElementById('reglage-salon-reserve').value,
+      salons_groupes: Array.from({ length: 8 }, (_, k) => document.getElementById(`reglage-groupe-${k + 1}`)?.value ?? '')
     });
     messageReglages.textContent = '✅ Réglages enregistrés.';
     messageReglages.className = 'succes';
@@ -1505,6 +1533,7 @@ function dessinerTeamsheet(message) {
   const enregistrer = boutonOutil('💾 Enregistrer', () => sauverTeamsheet(false));
   const publier = boutonOutil('📣 Enregistrer et publier sur Discord', () => sauverTeamsheet(true));
   publier.classList.add('ts-principal');
+  const vocaux = boutonOutil('🔊 Envoyer chacun dans son vocal', () => deplacerDansVocaux(0));
 
   const caseMention = element('label', 'ts-mention');
   const coche = document.createElement('input');
@@ -1513,7 +1542,7 @@ function dessinerTeamsheet(message) {
   coche.addEventListener('change', () => { ts.mentionner = coche.checked; });
   caseMention.append(coche, document.createTextNode(' Mentionner les joueurs sur Discord'));
 
-  outils.append(nb, auto, vider, enregistrer, publier, caseMention);
+  outils.append(nb, auto, vider, enregistrer, publier, caseMention, vocaux);
   racine.append(outils);
 
   const zoneMessage = element('p', 'ts-message', message ?? '');
@@ -1704,6 +1733,25 @@ function repartitionAuto() {
     if (meilleur >= 0) ajouter(j, meilleur);
   }
   dessinerTeamsheet('⚡ Répartition proposée. Ajuste si besoin, puis enregistre.');
+}
+
+// Déplace les joueurs dans le vocal de leur groupe (Réserve pour les autres), par lots
+async function deplacerDansVocaux(depart) {
+  for (const b of editeurTeamsheet.querySelectorAll('.ts-outils button')) b.disabled = true;
+  let message;
+  try {
+    const r = await appelApi('/api/deplacer', 'POST', { evenement_id: ts.evenement.id, depart });
+    message = r.texte;
+    if (r.suivant < r.total) {
+      dessinerTeamsheet(message);
+      const suite = boutonOutil(`➡️ Continuer (${r.total - r.suivant} restants)`, () => deplacerDansVocaux(r.suivant));
+      editeurTeamsheet.querySelector('.ts-message').after(suite);
+      return;
+    }
+  } catch (erreur) {
+    message = '❌ ' + erreur.message + ' (enregistre d\'abord la teamsheet si tu viens de la modifier)';
+  }
+  dessinerTeamsheet(message);
 }
 
 async function sauverTeamsheet(publier) {
