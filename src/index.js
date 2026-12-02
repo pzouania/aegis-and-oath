@@ -180,7 +180,7 @@ export default {
         return await apiInscription(request, env);
       } catch (erreur) {
         console.error(erreur);
-        return json({ erreur: 'Erreur du serveur, réessaie.' }, 500);
+        return json({ erreur: `Erreur du serveur : ${erreur.message}`.slice(0, 500) }, 500);
       }
     }
     if (url.pathname === '/api/teamsheet' && request.method === 'POST') {
@@ -188,7 +188,15 @@ export default {
         return await apiTeamsheet(request, env);
       } catch (erreur) {
         console.error(erreur);
-        return json({ erreur: 'Erreur du serveur, réessaie.' }, 500);
+        return json({ erreur: `Erreur du serveur : ${erreur.message}`.slice(0, 500) }, 500);
+      }
+    }
+    if (url.pathname === '/api/presences' && request.method === 'POST') {
+      try {
+        return await apiPresences(request, env);
+      } catch (erreur) {
+        console.error(erreur);
+        return json({ erreur: `Erreur du serveur : ${erreur.message}`.slice(0, 500) }, 500);
       }
     }
     if (url.pathname === '/admin/installer-emojis') {
@@ -1014,7 +1022,7 @@ async function apiInscription(request, env) {
 }
 
 // POST /api/teamsheet depuis le site (chef et officiers) :
-// { evenement_id, nb_groupes, placements: [{ profil_id, groupe, place }], publier }
+// { evenement_id, nb_groupes, noms_groupes, placements: [{ profil_id, groupe, place }], publier, mentionner }
 async function apiTeamsheet(request, env) {
   const { profil, erreur } = await profilDepuisJeton(request, env);
   if (erreur) return erreur;
@@ -1055,36 +1063,118 @@ async function apiTeamsheet(request, env) {
     emplacementsVus.add(`${groupe}-${place}`);
   }
 
+  // Noms des groupes : 30 caractères maximum, vide = "Groupe N"
+  const noms = Array.from({ length: nbGroupes }, (_, k) =>
+    String((Array.isArray(corps.noms_groupes) ? corps.noms_groupes[k] : '') ?? '').trim().slice(0, 30)
+  );
+
   await supabase(env, 'rpc/enregistrer_teamsheet', {
     method: 'POST',
     body: JSON.stringify({
       p_evenement: evenement.id,
       p_nb_groupes: nbGroupes,
+      p_noms: noms,
       p_placements: placements.map((p) => ({ profil_id: p.profil_id, groupe: Number(p.groupe), place: Number(p.place) }))
     })
   });
 
   if (corps.publier) {
-    const publie = await publierTeamsheet(env, evenement.id);
+    const publie = await publierTeamsheet(env, evenement.id, corps.mentionner === true);
     if (!publie) return json({ ok: true, avertissement: "Teamsheet enregistrée, mais la publication sur Discord a échoué." });
   }
   return json({ ok: true });
 }
 
-// Poste (ou met à jour) la teamsheet sur Discord, en réponse à l'annonce de l'événement
-async function publierTeamsheet(env, evenementId) {
+// POST /api/presences depuis le site (chef et officiers) :
+// { evenement_id, presences: [{ profil_id, venu }], publier }
+async function apiPresences(request, env) {
+  const { profil, erreur } = await profilDepuisJeton(request, env);
+  if (erreur) return erreur;
+
+  let corps;
+  try {
+    corps = await request.json();
+  } catch {
+    return json({ erreur: 'Requête invalide.' }, 400);
+  }
+
+  const evenement = await trouverEvenement(env, corps.evenement_id);
+  if (!evenement) return json({ erreur: 'Événement introuvable.' }, 404);
+  const rang = profil?.membre?.guilde_id === evenement.guilde_id ? profil.membre.role : null;
+  if (rang !== 'chef' && rang !== 'officier') {
+    return json({ erreur: 'Seuls le chef et les officiers peuvent pointer les présences.' }, 403);
+  }
+  if (new Date(evenement.debut).getTime() > Date.now()) {
+    return json({ erreur: "Les présences se pointent une fois l'événement commencé." }, 400);
+  }
+
+  // Chaque joueur pointé doit être membre de la guilde (ou inscrit à l'événement)
+  const presences = Array.isArray(corps.presences) ? corps.presences : [];
+  const membres = await supabase(env, `membres?guilde_id=eq.${evenement.guilde_id}&select=profil_id`);
+  const inscrits = await supabase(env, `inscriptions?evenement_id=eq.${evenement.id}&select=profil_id`);
+  const autorises = new Set([...membres, ...inscrits].map((m) => m.profil_id));
+  const vus = new Set();
+  for (const p of presences) {
+    if (!autorises.has(p.profil_id)) return json({ erreur: "Un joueur pointé ne fait pas partie de la guilde." }, 400);
+    if (vus.has(p.profil_id)) return json({ erreur: 'Un joueur est pointé deux fois.' }, 400);
+    if (typeof p.venu !== 'boolean') return json({ erreur: 'Pointage invalide.' }, 400);
+    vus.add(p.profil_id);
+  }
+
+  await supabase(env, 'rpc/enregistrer_presences', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_evenement: evenement.id,
+      p_pointeur: profil.id,
+      p_presences: presences.map((p) => ({ profil_id: p.profil_id, venu: p.venu }))
+    })
+  });
+
+  if (corps.publier && evenement.discord_channel_id) {
+    const inscritsActifs = (await supabase(
+      env,
+      `inscriptions?evenement_id=eq.${evenement.id}&statut=in.(present,retard)&select=profil_id`
+    )).map((i) => i.profil_id);
+    const venus = new Set(presences.filter((p) => p.venu).map((p) => p.profil_id));
+    const inscritsVenus = inscritsActifs.filter((id) => venus.has(id)).length;
+    const sansInscription = [...venus].filter((id) => !inscritsActifs.includes(id)).length;
+    const absents = inscritsActifs.length - inscritsVenus;
+    const taux = inscritsActifs.length ? Math.round((inscritsVenus / inscritsActifs.length) * 100) : 0;
+
+    const lignes = [
+      `📋 **Présences — ${evenement.titre}** : **${venus.size}** joueur${venus.size > 1 ? 's' : ''} présent${venus.size > 1 ? 's' : ''}`,
+      `✅ Inscrits venus : ${inscritsVenus}/${inscritsActifs.length} (${taux} %)`,
+      `➕ Venus sans inscription : ${sansInscription}`,
+      `❌ Inscrits absents : ${absents}`
+    ];
+    const r = await discord(env, `/channels/${evenement.discord_channel_id}/messages`, 'POST', {
+      content: lignes.join('\n'),
+      message_reference: evenement.discord_message_id ? { message_id: evenement.discord_message_id, fail_if_not_exists: false } : undefined,
+      allowed_mentions: { parse: [] }
+    });
+    if (!r.ok) return json({ ok: true, avertissement: 'Présences enregistrées, mais le bilan Discord a échoué.' });
+  }
+
+  return json({ ok: true });
+}
+
+// Poste (ou met à jour) la teamsheet sur Discord, en réponse à l'annonce de l'événement.
+// Avec mentionner = true, les joueurs sont mentionnés par groupe (et reçoivent une notification).
+async function publierTeamsheet(env, evenementId, mentionner = false) {
   const e = (await supabase(
     env,
-    `evenements?id=eq.${evenementId}&select=id,type,titre,debut,nb_groupes,discord_channel_id,discord_message_id,teamsheet_message_id,` +
-      'inscriptions(statut,role,groupe,place,profiles(personnages(pseudo_jeu,arme_1,arme_2,cp)))'
+    `evenements?id=eq.${evenementId}&select=id,type,titre,debut,nb_groupes,noms_groupes,discord_channel_id,discord_message_id,teamsheet_message_id,` +
+      'inscriptions(statut,role,groupe,place,profiles(discord_id,personnages(pseudo_jeu,arme_1,arme_2,cp)))'
   ))[0];
   if (!e?.discord_channel_id) return false;
 
   const emojis = await emojisArmes(env);
   const joueurs = (e.inscriptions ?? []).map((i) => {
-    const perso = premier(premier(i.profiles)?.personnages);
-    return { ...i, nom: perso?.pseudo_jeu ?? '?', arme1: perso?.arme_1, arme2: perso?.arme_2, cp: perso?.cp ?? 0 };
+    const profil = premier(i.profiles);
+    const perso = premier(profil?.personnages);
+    return { ...i, discordId: profil?.discord_id, nom: perso?.pseudo_jeu ?? '?', arme1: perso?.arme_1, arme2: perso?.arme_2, cp: perso?.cp ?? 0 };
   });
+  const nomGroupe = (g) => (e.noms_groupes?.[g - 1] ?? '').trim() || `Groupe ${g}`;
   const ligne = (j) => `${ICONES_CLASSES[j.role] ?? '❔'} ${iconeCombo(emojis, j.arme1, j.arme2)} **${j.nom}**`.replace(/\s+/g, ' ');
 
   const fields = [];
@@ -1092,7 +1182,7 @@ async function publierTeamsheet(env, evenementId) {
     const groupe = joueurs.filter((j) => j.groupe === g).sort((a, b) => a.place - b.place);
     const compo = ['Tank', 'Heal', 'DPS'].map((r) => `${ICONES_CLASSES[r]}${groupe.filter((j) => j.role === r).length}`).join(' ');
     fields.push({
-      name: `Groupe ${g} (${groupe.length}/6) · ${compo}`,
+      name: `${nomGroupe(g)} (${groupe.length}/6) · ${compo}`,
       value: couper(groupe.map(ligne), 1024) || '—',
       inline: true
     });
@@ -1102,8 +1192,24 @@ async function publierTeamsheet(env, evenementId) {
     fields.push({ name: `Non assignés (${restants.length})`, value: couper(restants.map(ligne), 1024), inline: false });
   }
 
+  // Mentions par groupe (dans le texte du message : les mentions dans un embed ne notifient pas)
+  const destinataires = [];
+  let texte = '';
+  if (mentionner) {
+    const lignes = ['📣 **Teamsheet publiée !** Retrouvez votre groupe :'];
+    for (let g = 1; g <= e.nb_groupes; g++) {
+      const ids = joueurs.filter((j) => j.groupe === g && j.discordId).sort((a, b) => a.place - b.place).map((j) => j.discordId);
+      if (!ids.length) continue;
+      destinataires.push(...ids);
+      lignes.push(`**${nomGroupe(g)}** : ${ids.map((id) => `<@${id}>`).join(' ')}`);
+    }
+    texte = lignes.join('\n');
+    if (texte.length > 1990) texte = texte.slice(0, 1985) + '…';
+  }
+
   const t = Math.floor(new Date(e.debut).getTime() / 1000);
   const contenu = {
+    content: texte,
     embeds: [{
       title: `🧩 Teamsheet — ${e.titre}`,
       description: `${ICONES_EVENEMENT[e.type] ?? '📌'} ${e.type} · <t:${t}:F>`,
@@ -1111,13 +1217,18 @@ async function publierTeamsheet(env, evenementId) {
       fields: fields.slice(0, 25),
       footer: { text: 'Aegis and Oath · Teamsheet modifiable sur le site' }
     }],
-    allowed_mentions: { parse: [] }
+    allowed_mentions: { users: destinataires.slice(0, 100) }
   };
 
-  // Met à jour le message existant, sinon en poste un nouveau
   if (e.teamsheet_message_id) {
-    const maj = await discord(env, `/channels/${e.discord_channel_id}/messages/${e.teamsheet_message_id}`, 'PATCH', contenu);
-    if (maj.ok) return true;
+    if (mentionner) {
+      // Discord ne notifie pas les mentions ajoutées en modifiant un message :
+      // on supprime l'ancienne teamsheet et on en poste une nouvelle
+      await discord(env, `/channels/${e.discord_channel_id}/messages/${e.teamsheet_message_id}`, 'DELETE');
+    } else {
+      const maj = await discord(env, `/channels/${e.discord_channel_id}/messages/${e.teamsheet_message_id}`, 'PATCH', contenu);
+      if (maj.ok) return true;
+    }
   }
   const r = await discord(env, `/channels/${e.discord_channel_id}/messages`, 'POST', {
     ...contenu,
