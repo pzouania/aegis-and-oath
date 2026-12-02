@@ -131,6 +131,24 @@ const COMMANDES = [
     ]
   },
   {
+    name: 'relais',
+    description: 'Relais vocal des shotcallers (shotcallers, staff)',
+    type: 1,
+    contexts: [0],
+    options: [
+      {
+        type: 1, name: 'demarrer', description: 'Démarre le relais de la voix du QG vers les salons de groupe',
+        options: [{ type: 3, name: 'evenement', description: "L'événement (facultatif)", required: false, autocomplete: true }]
+      },
+      { type: 1, name: 'arreter', description: 'Arrête le relais' },
+      { type: 1, name: 'statut', description: 'État du relais et réglages vocaux' },
+      {
+        type: 1, name: 'deplacer', description: 'Envoie chaque joueur dans le vocal de son groupe (Réserve pour les autres)',
+        options: [{ type: 3, name: 'evenement', description: "L'événement", required: true, autocomplete: true }]
+      }
+    ]
+  },
+  {
     name: 'teamsheet',
     description: "Construire la teamsheet d'un événement (chef, officiers)",
     type: 1,
@@ -173,7 +191,12 @@ const COMMANDES = [
         options: [
           { type: 7, name: 'salon_teamsheet', description: 'Salon où publier les teamsheets', required: false, channel_types: [0, 5] },
           { type: 7, name: 'salon_evenements', description: 'Salon proposé par défaut pour les événements créés sur le site', required: false, channel_types: [0, 5] },
-          { type: 5, name: 'retirer_salon_teamsheet', description: "Publier à nouveau les teamsheets sous l'annonce", required: false }
+          { type: 5, name: 'retirer_salon_teamsheet', description: "Publier à nouveau les teamsheets sous l'annonce", required: false },
+          { type: 8, name: 'role_shotcaller', description: 'Rôle Discord des shotcallers', required: false },
+          { type: 7, name: 'salon_qg', description: 'Salon vocal QG des shotcallers', required: false, channel_types: [2, 13] },
+          { type: 7, name: 'salon_reserve', description: 'Salon vocal Réserve (bench, non assignés)', required: false, channel_types: [2, 13] },
+          { type: 4, name: 'groupe', description: 'Numéro du groupe (1 à 8) à relier au salon_groupe', required: false, min_value: 1, max_value: 8 },
+          { type: 7, name: 'salon_groupe', description: 'Salon vocal du groupe choisi', required: false, channel_types: [2, 13] }
         ]
       },
       { type: 1, name: 'quitter', description: 'Quitte ta guilde' },
@@ -183,11 +206,11 @@ const COMMANDES = [
 ];
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (url.pathname === '/interactions' && request.method === 'POST') {
-      return gererInteraction(request, env);
+      return gererInteraction(request, env, ctx);
     }
     if (url.pathname === '/admin/enregistrer-commandes') {
       return enregistrerCommandes(url, env);
@@ -208,8 +231,9 @@ export default {
         return json({ erreur: `Erreur du serveur : ${erreur.message}`.slice(0, 500) }, 500);
       }
     }
-    if (url.pathname === '/api/salons' || url.pathname === '/api/reglages' || url.pathname === '/api/evenements') {
+    if (url.pathname === '/api/salons' || url.pathname === '/api/reglages' || url.pathname === '/api/evenements' || url.pathname === '/api/deplacer') {
       try {
+        if (url.pathname === '/api/deplacer' && request.method === 'POST') return await apiDeplacer(request, env);
         if (url.pathname === '/api/salons' && request.method === 'GET') return await apiSalons(request, env);
         if (url.pathname === '/api/reglages' && request.method === 'POST') return await apiReglages(request, env);
         if (url.pathname === '/api/evenements' && request.method === 'POST') return await apiCreerEvenement(request, env);
@@ -251,7 +275,7 @@ export default {
 
 // ---------- Interactions Discord ----------
 
-async function gererInteraction(request, env) {
+async function gererInteraction(request, env, ctx) {
   const corps = await request.text();
 
   // Discord signe chaque requête : on refuse tout ce qui ne vient pas de lui
@@ -276,6 +300,7 @@ async function gererInteraction(request, env) {
       if (nom === 'roster') return json(await commandeRoster(interaction, env));
       if (nom === 'event') return json(await commandeEvent(interaction, env));
       if (nom === 'teamsheet') return json(await commandeTeamsheet(interaction, env));
+      if (nom === 'relais') return json(await commandeRelais(interaction, env, ctx));
       return json(reponse('Commande inconnue.', true));
     } catch (erreur) {
       console.error(erreur);
@@ -286,7 +311,8 @@ async function gererInteraction(request, env) {
   // Clic sur un bouton (inscription à un événement)
   if (interaction.type === 3) {
     try {
-      if ((interaction.data.custom_id ?? '').startsWith('ts:')) return json(await composantTeamsheet(interaction, env));
+      if ((interaction.data.custom_id ?? '').startsWith('ts:')) return json(await composantTeamsheet(interaction, env, ctx));
+      if ((interaction.data.custom_id ?? '').startsWith('vc:')) return json(await composantDeplacement(interaction, env, ctx));
       return json(await clicBouton(interaction, env));
     } catch (erreur) {
       console.error(erreur);
@@ -749,46 +775,48 @@ async function configGuilde(interaction, env, sous, guilde, profil) {
     return reponse('Seuls le chef et les administrateurs du serveur peuvent modifier les réglages.', true);
   }
 
-  const salon = sous.options?.find((o) => o.name === 'salon_teamsheet')?.value;
-  const salonEvenements = sous.options?.find((o) => o.name === 'salon_evenements')?.value;
-  const retirer = sous.options?.find((o) => o.name === 'retirer_salon_teamsheet')?.value === true;
+  const opt = (nom) => sous.options?.find((o) => o.name === nom)?.value;
+  const champs = {};
+  const faits = [];
+  if (opt('salon_evenements')) { champs.salon_evenements_id = opt('salon_evenements'); faits.push(`📅 Événements (site) : <#${champs.salon_evenements_id}>`); }
+  if (opt('salon_teamsheet')) { champs.salon_teamsheet_id = opt('salon_teamsheet'); faits.push(`🧩 Teamsheets : <#${champs.salon_teamsheet_id}>`); }
+  if (opt('retirer_salon_teamsheet') === true) { champs.salon_teamsheet_id = null; faits.push("🧩 Teamsheets : sous l'annonce"); }
+  if (opt('role_shotcaller')) { champs.role_shotcaller_id = opt('role_shotcaller'); faits.push(`🎙️ Rôle shotcaller : <@&${champs.role_shotcaller_id}>`); }
+  if (opt('salon_qg')) { champs.salon_qg_id = opt('salon_qg'); faits.push(`🎧 QG : <#${champs.salon_qg_id}>`); }
+  if (opt('salon_reserve')) { champs.salon_reserve_id = opt('salon_reserve'); faits.push(`🪑 Réserve : <#${champs.salon_reserve_id}>`); }
+  if (opt('groupe') || opt('salon_groupe')) {
+    if (!opt('groupe') || !opt('salon_groupe')) return reponse('Indique à la fois `groupe` (1 à 8) et `salon_groupe`.', true);
+    const salons = [...(guilde.salons_groupes ?? [])];
+    while (salons.length < 8) salons.push('');
+    salons[opt('groupe') - 1] = opt('salon_groupe');
+    champs.salons_groupes = salons;
+    faits.push(`🔊 Groupe ${opt('groupe')} : <#${opt('salon_groupe')}>`);
+  }
 
-  if (salonEvenements) {
+  if (faits.length) {
     await supabase(env, `guildes?id=eq.${guilde.id}`, {
       method: 'PATCH',
       headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify({ salon_evenements_id: salonEvenements })
+      body: JSON.stringify(champs)
     });
-    if (!salon && !retirer) return reponse(`✅ Les événements créés sur le site seront proposés dans <#${salonEvenements}>.`, true);
+    return reponse(`✅ Réglages enregistrés :\n${faits.join('\n')}`, true);
   }
 
-  if (salon) {
-    await supabase(env, `guildes?id=eq.${guilde.id}`, {
-      method: 'PATCH',
-      headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify({ salon_teamsheet_id: salon })
-    });
-    return reponse(
-      `✅ Les teamsheets seront publiées dans <#${salon}>.\nVérifie que le bot peut y **voir le salon**, **envoyer des messages** et **intégrer des liens**.`,
-      true
-    );
-  }
-  if (retirer) {
-    await supabase(env, `guildes?id=eq.${guilde.id}`, {
-      method: 'PATCH',
-      headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify({ salon_teamsheet_id: null })
-    });
-    return reponse("✅ Les teamsheets seront de nouveau publiées sous l'annonce de chaque événement.", true);
-  }
+  return reponse(resumeReglages(guilde) +
+    '\n\nPour changer : `/guilde config` avec les options voulues, ou sur le site (onglet Réglages).', true);
+}
 
-  return reponse(
-    `⚙️ **Réglages de ${guilde.nom}**\n` +
-      `📅 Salon par défaut des événements (site) : ${guilde.salon_evenements_id ? `<#${guilde.salon_evenements_id}>` : 'aucun'}\n` +
-      `🧩 Salon des teamsheets : ${guilde.salon_teamsheet_id ? `<#${guilde.salon_teamsheet_id}>` : "sous l'annonce de chaque événement"}\n\n` +
-      'Pour changer : `/guilde config salon_teamsheet:#salon` ou `salon_evenements:#salon` (aussi possible sur le site, onglet Réglages)',
-    true
-  );
+function resumeReglages(guilde) {
+  const salon = (id) => (id ? `<#${id}>` : '—');
+  const groupes = (guilde.salons_groupes ?? []).map((id, k) => (id ? `G${k + 1} ${salon(id)}` : null)).filter(Boolean);
+  return [
+    `⚙️ **Réglages de ${guilde.nom}**`,
+    `📅 Salon par défaut des événements (site) : ${salon(guilde.salon_evenements_id)}`,
+    `🧩 Salon des teamsheets : ${guilde.salon_teamsheet_id ? salon(guilde.salon_teamsheet_id) : "sous l'annonce de chaque événement"}`,
+    `🎙️ Rôle shotcaller : ${guilde.role_shotcaller_id ? `<@&${guilde.role_shotcaller_id}>` : '—'}`,
+    `🎧 QG : ${salon(guilde.salon_qg_id)} · 🪑 Réserve : ${salon(guilde.salon_reserve_id)}`,
+    `🔊 Groupes : ${groupes.length ? groupes.join(' · ') : '—'}`
+  ].join('\n');
 }
 
 // /guilde promouvoir membre | /guilde retrograder membre
@@ -1084,10 +1112,26 @@ async function salonsDuServeur(env, discordGuildId) {
   const tous = await r.json();
   const categories = new Map(tous.filter((c) => c.type === 4).map((c) => [c.id, c]));
   return tous
-    .filter((c) => c.type === 0 || c.type === 5)
-    .map((c) => ({ id: c.id, nom: c.name, categorie: categories.get(c.parent_id)?.name ?? '', pos: [categories.get(c.parent_id)?.position ?? -1, c.position] }))
+    .filter((c) => [0, 5, 2, 13].includes(c.type))
+    .map((c) => ({
+      id: c.id,
+      nom: c.name,
+      type: c.type === 2 || c.type === 13 ? 'vocal' : 'texte',
+      categorie: categories.get(c.parent_id)?.name ?? '',
+      pos: [categories.get(c.parent_id)?.position ?? -1, c.position]
+    }))
     .sort((a, b) => a.pos[0] - b.pos[0] || a.pos[1] - b.pos[1])
-    .map(({ id, nom, categorie }) => ({ id, nom, categorie }));
+    .map(({ id, nom, type, categorie }) => ({ id, nom, type, categorie }));
+}
+
+// Rôles du serveur (sans @everyone ni les rôles gérés par des bots)
+async function rolesDuServeur(env, discordGuildId) {
+  const r = await discord(env, `/guilds/${discordGuildId}/roles`, 'GET');
+  if (!r.ok) throw new Error(`Discord ${r.status} : liste des rôles impossible`);
+  return (await r.json())
+    .filter((role) => role.id !== discordGuildId && !role.managed)
+    .sort((a, b) => b.position - a.position)
+    .map((role) => ({ id: role.id, nom: role.name }));
 }
 
 // Vérifie que l'utilisateur du site est chef (ou officier si autorisé) et renvoie sa guilde
@@ -1100,7 +1144,8 @@ async function guildeDuResponsable(request, env, officiersAutorises) {
   }
   const guilde = (await supabase(
     env,
-    `guildes?id=eq.${profil.membre.guilde_id}&select=id,nom,discord_guild_id,salon_evenements_id,salon_teamsheet_id`
+    `guildes?id=eq.${profil.membre.guilde_id}` +
+      '&select=id,nom,discord_guild_id,salon_evenements_id,salon_teamsheet_id,role_shotcaller_id,salon_qg_id,salon_reserve_id,salons_groupes'
   ))[0];
   return { profil, guilde };
 }
@@ -1111,8 +1156,13 @@ async function apiSalons(request, env) {
   if (erreur) return erreur;
   return json({
     salons: await salonsDuServeur(env, guilde.discord_guild_id),
+    roles: await rolesDuServeur(env, guilde.discord_guild_id),
     salon_evenements_id: guilde.salon_evenements_id,
-    salon_teamsheet_id: guilde.salon_teamsheet_id
+    salon_teamsheet_id: guilde.salon_teamsheet_id,
+    role_shotcaller_id: guilde.role_shotcaller_id,
+    salon_qg_id: guilde.salon_qg_id,
+    salon_reserve_id: guilde.salon_reserve_id,
+    salons_groupes: guilde.salons_groupes ?? []
   });
 }
 
@@ -1126,14 +1176,28 @@ async function apiReglages(request, env) {
   } catch {
     return json({ erreur: 'Requête invalide.' }, 400);
   }
-  const salons = new Set((await salonsDuServeur(env, guilde.discord_guild_id)).map((c) => c.id));
+  const liste = await salonsDuServeur(env, guilde.discord_guild_id);
+  const textes = new Set(liste.filter((c) => c.type === 'texte').map((c) => c.id));
+  const vocaux = new Set(liste.filter((c) => c.type === 'vocal').map((c) => c.id));
+  const roles = new Set((await rolesDuServeur(env, guilde.discord_guild_id)).map((r) => r.id));
   const valeur = (v) => (v ? String(v) : null);
+  const groupes = Array.from({ length: 8 }, (_, k) => valeur(corps.salons_groupes?.[k]) ?? '');
   const reglages = {
     salon_evenements_id: valeur(corps.salon_evenements_id),
-    salon_teamsheet_id: valeur(corps.salon_teamsheet_id)
+    salon_teamsheet_id: valeur(corps.salon_teamsheet_id),
+    role_shotcaller_id: valeur(corps.role_shotcaller_id),
+    salon_qg_id: valeur(corps.salon_qg_id),
+    salon_reserve_id: valeur(corps.salon_reserve_id),
+    salons_groupes: groupes
   };
-  for (const v of Object.values(reglages)) {
-    if (v && !salons.has(v)) return json({ erreur: "Un des salons choisis n'existe pas sur le serveur." }, 400);
+  for (const v of [reglages.salon_evenements_id, reglages.salon_teamsheet_id]) {
+    if (v && !textes.has(v)) return json({ erreur: "Un des salons texte choisis n'existe pas sur le serveur." }, 400);
+  }
+  for (const v of [reglages.salon_qg_id, reglages.salon_reserve_id, ...groupes]) {
+    if (v && !vocaux.has(v)) return json({ erreur: "Un des salons vocaux choisis n'existe pas sur le serveur." }, 400);
+  }
+  if (reglages.role_shotcaller_id && !roles.has(reglages.role_shotcaller_id)) {
+    return json({ erreur: "Le rôle choisi n'existe pas sur le serveur." }, 400);
   }
   await supabase(env, `guildes?id=eq.${guilde.id}`, {
     method: 'PATCH',
@@ -1159,7 +1223,7 @@ async function apiCreerEvenement(request, env) {
   if (!d || !h) return json({ erreur: 'Date ou heure invalide.' }, 400);
   const debut = heureParisVersDate(Number(d[1]), Number(d[2]), Number(d[3]), Number(h[1]), Number(h[2]));
 
-  const salons = new Set((await salonsDuServeur(env, guilde.discord_guild_id)).map((c) => c.id));
+  const salons = new Set((await salonsDuServeur(env, guilde.discord_guild_id)).filter((c) => c.type === 'texte').map((c) => c.id));
   if (!salons.has(String(corps.salon_id ?? ''))) return json({ erreur: "Ce salon n'existe pas sur le serveur." }, 400);
 
   const resultat = await creerEtAnnoncer(env, guilde, profil, { ...corps, debut }, String(corps.salon_id));
@@ -2018,6 +2082,7 @@ async function vueEditeurTeamsheet(env, evenementId, groupe = null, note = '') {
       {
         type: 1,
         components: [
+          btn('vocaux', 'Vocaux', '🔊'),
           btn('publier', 'Publier', '📣', 1),
           btn('publiermention', 'Publier + mentions', '🔔', 3),
           btn('retour', 'Actualiser', '🔄')
@@ -2030,10 +2095,16 @@ async function vueEditeurTeamsheet(env, evenementId, groupe = null, note = '') {
 }
 
 // Clic sur un menu ou un bouton de l'éditeur
-async function composantTeamsheet(interaction, env) {
+async function composantTeamsheet(interaction, env, ctx) {
   const [, evenementId, action, param] = interaction.data.custom_id.split(':');
   const controle = await controleTeamsheet(interaction, env, evenementId);
   if (controle.erreur) return reponse(controle.erreur, true);
+
+  // Déplacement des joueurs dans leur vocal : réponse différée (peut prendre quelques secondes)
+  if (action === 'vocaux') {
+    ctx.waitUntil(deplacerEtRepondre(interaction, env, evenementId, 0, true));
+    return { type: 5, data: { flags: 64 } };
+  }
 
   const maj = async (groupe = null, note = '') => ({ type: 7, data: await vueEditeurTeamsheet(env, evenementId, groupe, note) });
 
@@ -2152,6 +2223,200 @@ function repartitionAutoServeur(etat) {
 }
 
 // =========================================================
+// SHOTCALLER : relais vocal et déplacement dans les vocaux de groupe
+// =========================================================
+
+const MAX_DEPLACEMENTS = 30; // par appel (limite de requêtes d'un Worker gratuit)
+
+// Shotcaller (rôle Discord) ou staff (chef, officiers, admins du serveur)
+function estShotcallerOuStaff(interaction, profil, guilde) {
+  const roles = interaction.member?.roles ?? [];
+  return (guilde.role_shotcaller_id && roles.includes(guilde.role_shotcaller_id)) || estOrganisateur(interaction, profil, guilde);
+}
+
+// /relais demarrer | arreter | statut | deplacer
+async function commandeRelais(interaction, env, ctx) {
+  const sous = interaction.data.options?.[0];
+  const opt = (nom) => sous.options?.find((o) => o.name === nom)?.value;
+  const guilde = await trouverGuildeServeur(env, interaction.guild_id);
+  if (!guilde) return reponse("Ce serveur n'a pas encore de guilde.", true);
+  const profil = await trouverProfil(env, idAuteur(interaction));
+  if (!estShotcallerOuStaff(interaction, profil, guilde)) {
+    return reponse('Réservé aux shotcallers et au staff.', true);
+  }
+
+  if (sous.name === 'statut') return reponse(await statutRelais(env, guilde), true);
+
+  if (sous.name === 'deplacer') {
+    const evenement = await trouverEvenement(env, opt('evenement'), guilde.id);
+    if (!evenement) return reponse('Événement introuvable. Choisis-le dans la liste proposée.', true);
+    ctx.waitUntil(deplacerEtRepondre(interaction, env, evenement.id, 0, false));
+    return { type: 5, data: { flags: 64 } };
+  }
+
+  if (sous.name === 'demarrer') {
+    const groupes = (guilde.salons_groupes ?? []).filter(Boolean);
+    if (!guilde.salon_qg_id || (!groupes.length && !guilde.salon_reserve_id)) {
+      return reponse('Règle d\'abord le salon **QG** et au moins un salon de groupe (`/guilde config` ou onglet Réglages du site).', true);
+    }
+    let evenementId = null;
+    if (opt('evenement')) {
+      const evenement = await trouverEvenement(env, opt('evenement'), guilde.id);
+      if (!evenement) return reponse('Événement introuvable.', true);
+      evenementId = evenement.id;
+    }
+    await ecrireRelais(env, guilde.id, {
+      actif: true,
+      etat: 'demande',
+      demarre_par: idAuteur(interaction),
+      evenement_id: evenementId,
+      demarre_le: new Date().toISOString(),
+      arret_prevu: new Date(Date.now() + 4 * 3600000).toISOString(),
+      message: null
+    });
+    return reponse(`🎙️ **Relais demandé.** La voix des shotcallers dans <#${guilde.salon_qg_id}> sera diffusée dans ${groupes.length} salon(s) de groupe${guilde.salon_reserve_id ? ' et la Réserve' : ''}.\nArrêt automatique dans 4 h, ou avec \`/relais arreter\`.\n\n${await ligneProgramme(env, guilde.id)}`, true);
+  }
+
+  if (sous.name === 'arreter') {
+    await ecrireRelais(env, guilde.id, { actif: false, etat: 'arrete', arret_prevu: null });
+    return reponse('⏹️ Relais arrêté.', true);
+  }
+
+  return reponse('Sous-commande inconnue.', true);
+}
+
+async function ecrireRelais(env, guildeId, champs) {
+  await supabase(env, 'relais?on_conflict=guilde_id', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ guilde_id: guildeId, ...champs, maj_le: new Date().toISOString() })
+  });
+}
+
+// Le programme vocal (Oracle Cloud) signale sa présence toutes les 30 secondes
+async function ligneProgramme(env, guildeId) {
+  const r = (await supabase(env, `relais?guilde_id=eq.${guildeId}&select=programme_vu_le,etat,message`))[0];
+  const vu = r?.programme_vu_le ? new Date(r.programme_vu_le).getTime() : 0;
+  if (Date.now() - vu < 90000) return `🟢 Programme vocal en ligne${r.message ? ` · ${r.message}` : ''}`;
+  return '🔴 Programme vocal hors ligne : la voix ne sera pas relayée tant qu\'il n\'est pas installé et lancé (étapes 27 à 29).';
+}
+
+async function statutRelais(env, guilde) {
+  const r = (await supabase(env, `relais?guilde_id=eq.${guilde.id}&select=*`))[0];
+  const etat = !r?.actif
+    ? '⏹️ Relais arrêté'
+    : `🎙️ Relais ${r.etat === 'en_cours' ? 'en cours' : 'demandé'} depuis <t:${Math.floor(new Date(r.demarre_le).getTime() / 1000)}:R>` +
+      (r.arret_prevu ? ` · arrêt prévu <t:${Math.floor(new Date(r.arret_prevu).getTime() / 1000)}:R>` : '');
+  return `${etat}\n${await ligneProgramme(env, guilde.id)}\n\n${resumeReglages(guilde)}`;
+}
+
+// Envoie chaque joueur de l'événement dans le vocal de son groupe (Réserve pour les autres)
+async function deplacerJoueurs(env, evenementId, depart = 0) {
+  const e = (await supabase(
+    env,
+    `evenements?id=eq.${evenementId}&select=id,titre,guildes(discord_guild_id,salons_groupes,salon_reserve_id),` +
+      'inscriptions(statut,groupe,place,profiles(discord_id,personnages(pseudo_jeu)))'
+  ))[0];
+  if (!e) return { erreur: 'Événement introuvable.' };
+  const g = premier(e.guildes);
+  const salonsGroupes = g?.salons_groupes ?? [];
+  if (!salonsGroupes.some(Boolean) && !g?.salon_reserve_id) {
+    return { erreur: 'Aucun salon vocal de groupe ni de Réserve réglé (/guilde config ou onglet Réglages).' };
+  }
+
+  // Liste ordonnée : groupes dans l'ordre, puis les non placés vers la Réserve
+  const cibles = (e.inscriptions ?? [])
+    .filter((i) => ['present', 'retard', 'banc'].includes(i.statut) && premier(i.profiles)?.discord_id)
+    .map((i) => {
+      const profil = premier(i.profiles);
+      const salon = i.groupe ? salonsGroupes[i.groupe - 1] || g.salon_reserve_id : g.salon_reserve_id;
+      return { discordId: profil.discord_id, nom: premier(profil.personnages)?.pseudo_jeu ?? '?', groupe: i.groupe, place: i.place ?? 0, salon };
+    })
+    .filter((c) => c.salon)
+    .sort((a, b) => (a.groupe ?? 99) - (b.groupe ?? 99) || a.place - b.place);
+
+  const lot = cibles.slice(depart, depart + MAX_DEPLACEMENTS);
+  const resultat = { titre: e.titre, deplaces: 0, pasEnVocal: [], erreurs: 0, total: cibles.length, suivant: depart + lot.length };
+
+  for (const c of lot) {
+    let r = await discord(env, `/guilds/${g.discord_guild_id}/members/${c.discordId}`, 'PATCH', { channel_id: c.salon });
+    if (r.status === 429) {
+      // Limite de Discord : on attend le délai demandé puis on réessaie une fois
+      const attente = Number((await r.json().catch(() => ({}))).retry_after ?? 1);
+      await new Promise((ok) => setTimeout(ok, Math.min(5, attente) * 1000));
+      r = await discord(env, `/guilds/${g.discord_guild_id}/members/${c.discordId}`, 'PATCH', { channel_id: c.salon });
+    }
+    if (r.ok) {
+      resultat.deplaces++;
+    } else {
+      const detail = await r.json().catch(() => ({}));
+      if (detail.code === 40032) resultat.pasEnVocal.push(c.nom); // pas connecté à un vocal
+      else resultat.erreurs++;
+    }
+  }
+  return resultat;
+}
+
+function texteDeplacement(r) {
+  if (r.erreur) return `⚠️ ${r.erreur}`;
+  const lignes = [`🔊 **${r.titre}** : ${r.deplaces} joueur${r.deplaces > 1 ? 's' : ''} déplacé${r.deplaces > 1 ? 's' : ''}.`];
+  if (r.pasEnVocal.length) lignes.push(`🔇 Pas connectés à un vocal (${r.pasEnVocal.length}) : ${r.pasEnVocal.join(', ').slice(0, 900)}`);
+  if (r.erreurs) lignes.push(`⚠️ ${r.erreurs} échec(s) : vérifie que le bot a la permission **Déplacer des membres** et accès aux salons.`);
+  if (r.suivant < r.total) lignes.push(`➡️ Il reste ${r.total - r.suivant} joueur(s) : clique sur **Continuer**.`);
+  return lignes.join('\n');
+}
+
+// Traitement en arrière-plan, puis modification de la réponse différée
+async function deplacerEtRepondre(interaction, env, evenementId, depart) {
+  let contenu;
+  try {
+    const r = await deplacerJoueurs(env, evenementId, depart);
+    contenu = {
+      content: texteDeplacement(r),
+      components: !r.erreur && r.suivant < r.total
+        ? [{ type: 1, components: [{ type: 2, style: 1, label: 'Continuer', emoji: { name: '➡️' }, custom_id: `vc:${evenementId}:${r.suivant}` }] }]
+        : [],
+      allowed_mentions: { parse: [] }
+    };
+  } catch (erreur) {
+    console.error(erreur);
+    contenu = { content: `⚠️ Erreur : ${erreur.message}`.slice(0, 1900), components: [] };
+  }
+  await fetch(`https://discord.com/api/v10/webhooks/${env.DISCORD_APP_ID}/${interaction.token}/messages/@original`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(contenu)
+  });
+}
+
+// Bouton « Continuer » du déplacement
+async function composantDeplacement(interaction, env, ctx) {
+  const [, evenementId, depart] = interaction.data.custom_id.split(':');
+  const guilde = await trouverGuildeServeur(env, interaction.guild_id);
+  const profil = await trouverProfil(env, idAuteur(interaction));
+  if (!guilde || !estShotcallerOuStaff(interaction, profil, guilde)) return reponse('Réservé aux shotcallers et au staff.', true);
+  ctx.waitUntil(deplacerEtRepondre(interaction, env, evenementId, Number(depart) || 0));
+  return { type: 6 }; // mise à jour différée du message
+}
+
+// POST /api/deplacer depuis le site (staff) : { evenement_id, depart }
+async function apiDeplacer(request, env) {
+  const { guilde, erreur } = await guildeDuResponsable(request, env, true);
+  if (erreur) return erreur;
+  let corps;
+  try {
+    corps = await request.json();
+  } catch {
+    return json({ erreur: 'Requête invalide.' }, 400);
+  }
+  const evenement = await trouverEvenement(env, corps.evenement_id, guilde.id);
+  if (!evenement) return json({ erreur: 'Événement introuvable.' }, 404);
+  const r = await deplacerJoueurs(env, evenement.id, Number(corps.depart) || 0);
+  if (r.erreur) return json({ erreur: r.erreur }, 400);
+  return json({ ...r, texte: texteDeplacement(r).replace(/\*\*/g, '') });
+}
+
+// =========================================================
 // TÂCHES AUTOMATIQUES : rappels 1 h et 15 min avant, fermeture 30 min avant
 // =========================================================
 
@@ -2183,6 +2448,17 @@ async function tachesAutomatiques(env) {
     await envoyerRappel(env, e, 15);
     await modifierEvenement(env, e.id, { rappel_60_envoye: true, rappel_15_envoye: true });
     rapport.push(`Rappel 15 min : ${e.titre}`);
+  }
+
+  // Relais vocal : arrêt automatique à l'heure prévue
+  try {
+    const aArreter = await supabase(env, `relais?actif=is.true&arret_prevu=lte.${iso(maintenant)}&select=guilde_id`);
+    for (const r of aArreter) {
+      await ecrireRelais(env, r.guilde_id, { actif: false, etat: 'arrete', arret_prevu: null });
+      rapport.push(`Relais arrêté automatiquement (guilde ${r.guilde_id})`);
+    }
+  } catch {
+    // table relais pas encore installée
   }
 
   // 3. 30 min avant le début : on ferme les inscriptions et on met à jour l'annonce
@@ -2390,7 +2666,8 @@ async function trouverGuildeServeur(env, serveurId) {
   if (!serveurId) return null;
   const lignes = await supabase(
     env,
-    `guildes?discord_guild_id=eq.${encodeURIComponent(serveurId)}&select=id,nom,discord_guild_id,salon_teamsheet_id,salon_evenements_id`
+    `guildes?discord_guild_id=eq.${encodeURIComponent(serveurId)}` +
+      '&select=id,nom,discord_guild_id,salon_teamsheet_id,salon_evenements_id,role_shotcaller_id,salon_qg_id,salon_reserve_id,salons_groupes'
   );
   return lignes[0] ?? null;
 }
