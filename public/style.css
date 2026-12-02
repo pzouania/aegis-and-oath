@@ -696,3 +696,8 @@ body {
   background: rgba(224, 70, 78, 0.15);
   color: #FFB4B8;
 }
+
+/* Couleur des chiffres de présence dans les cartes de statistiques */
+.stat-valeur.presence-haute { color: #7FE0A8; }
+.stat-valeur.presence-moyenne { color: #F6C26B; }
+.stat-valeur.presence-basse { color: #FFB3B3; }

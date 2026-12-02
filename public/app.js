@@ -386,23 +386,25 @@ function dessinerProgression() {
   document.getElementById('progression-graphique').replaceChildren(graphiqueEscalier(points, 'Combat Power'));
 }
 
-// Courbe en escalier (le CP reste constant entre deux changements), en SVG
-function graphiqueEscalier(points, libelle) {
+// Graphique SVG : en escalier (le CP reste constant entre deux changements) ou en ligne (options.ligne).
+// options.pourcent : axe de 0 à 100 %, valeurs affichées en %.
+function graphiqueEscalier(points, libelle, options = {}) {
+  const unite = options.pourcent ? ' %' : '';
   const L = 640, H = 240, mg = { haut: 16, droite: 16, bas: 32, gauche: 56 };
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', `0 0 ${L} ${H}`);
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `${libelle} : de ${formaterNombre(points[0].cp)} à ${formaterNombre(points.at(-1).cp)}`);
+  svg.setAttribute('aria-label', `${libelle} : de ${formaterNombre(points[0].cp)}${unite} à ${formaterNombre(points.at(-1).cp)}${unite}`);
 
   const x0 = points[0].date, x1 = Math.max(points.at(-1).date, x0 + 1);
   // Axe vertical arrondi à des valeurs « rondes » (50, 100, 250, 500…)
   const bas = Math.min(...points.map((p) => p.cp)), haut = Math.max(...points.map((p) => p.cp));
-  const brut = Math.max(50, (haut - bas) / 4);
+  const brut = Math.max(options.pourcent ? 25 : 50, (haut - bas) / 4);
   const puissance = 10 ** Math.floor(Math.log10(brut));
-  const pas = [1, 2, 2.5, 5, 10].map((f) => f * puissance).find((v) => v >= brut);
-  const yMin = Math.max(0, Math.floor(bas / pas) * pas - (bas % pas === 0 ? pas : 0));
-  const yMax = Math.ceil(haut / pas) * pas + (haut % pas === 0 ? pas : 0);
+  const pas = options.pourcent ? 25 : [1, 2, 2.5, 5, 10].map((f) => f * puissance).find((v) => v >= brut);
+  const yMin = options.pourcent ? 0 : Math.max(0, Math.floor(bas / pas) * pas - (bas % pas === 0 ? pas : 0));
+  const yMax = options.pourcent ? 100 : Math.ceil(haut / pas) * pas + (haut % pas === 0 ? pas : 0);
   const X = (t) => mg.gauche + ((t - x0) / (x1 - x0)) * (L - mg.gauche - mg.droite);
   const Y = (v) => H - mg.bas - ((v - yMin) / (yMax - yMin)) * (H - mg.haut - mg.bas);
 
@@ -417,7 +419,7 @@ function graphiqueEscalier(points, libelle) {
   // Lignes de repère et valeurs
   for (let v = yMin; v <= yMax; v += pas) {
     ajouter('line', { x1: mg.gauche, x2: L - mg.droite, y1: Y(v), y2: Y(v), class: 'g-grille' });
-    ajouter('text', { x: mg.gauche - 8, y: Y(v) + 4, 'text-anchor': 'end', class: 'g-texte' }, formaterNombre(Math.round(v)));
+    ajouter('text', { x: mg.gauche - 8, y: Y(v) + 4, 'text-anchor': 'end', class: 'g-texte' }, formaterNombre(Math.round(v)) + unite);
   }
   // Dates de début et de fin
   const date = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
@@ -426,16 +428,18 @@ function graphiqueEscalier(points, libelle) {
 
   // Escalier
   let d = `M ${X(points[0].date)} ${Y(points[0].cp)}`;
-  for (let i = 1; i < points.length; i++) d += ` H ${X(points[i].date)} V ${Y(points[i].cp)}`;
+  for (let i = 1; i < points.length; i++) {
+    d += options.ligne ? ` L ${X(points[i].date)} ${Y(points[i].cp)}` : ` H ${X(points[i].date)} V ${Y(points[i].cp)}`;
+  }
   ajouter('path', { d: `${d} V ${H - mg.bas} H ${X(points[0].date)} Z`, class: 'g-aire' });
   ajouter('path', { d, class: 'g-ligne' });
 
   // Points (sauf le prolongement jusqu'à aujourd'hui), avec infobulle
-  points.slice(0, -1).forEach((p, i) => {
-    if (i > 0 && p.cp === points[i - 1].cp) return; // un point seulement quand la valeur change
+  (options.ligne ? points : points.slice(0, -1)).forEach((p, i) => {
+    if (!options.ligne && i > 0 && p.cp === points[i - 1].cp) return; // un point seulement quand la valeur change
     const c = ajouter('circle', { cx: X(p.date), cy: Y(p.cp), r: 4, class: 'g-point' });
     const titre = document.createElementNS(ns, 'title');
-    titre.textContent = `${date(p.date)} : ${formaterNombre(p.cp)} CP`;
+    titre.textContent = `${date(p.date)} : ${formaterNombre(p.cp)}${options.pourcent ? ' %' : ' CP'}`;
     c.append(titre);
   });
   return svg;
@@ -650,14 +654,14 @@ async function afficherStatistiques() {
 
   const { data, error } = await supabase.rpc('statistiques_guilde', { p_jours: periodeStats });
   statsGuilde = error ? null : data;
-  const g = statsGuilde ?? { evenements: 0, pointes: 0, presents_moyens: null, par_type: {}, podium: [], courbe_cp: [] };
+  const g = statsGuilde ?? { evenements: 0, pointes: 0, presents_moyens: null, par_type: {}, podium: [], courbe_presence: [] };
 
-  // Courbe du CP moyen de la guilde (calculée par la base, sans exposer le CP de chacun)
-  const maintenant = Date.now();
-  const points = (g.courbe_cp ?? []).map((p) => ({ cp: p.cp, date: Math.min(new Date(p.jour + 'T23:59:00').getTime(), maintenant) }));
-  const cpMoyen = points.at(-1)?.cp ?? 0;
-  const ecartCp = points.length ? cpMoyen - points[0].cp : 0;
-  if (points.length) points.push({ cp: cpMoyen, date: points.at(-1).date + 60000 }); // dernier point visible
+  // Taux de présence de chaque événement pointé (calculé par la base, sans exposer les présences de chacun)
+  const points = (g.courbe_presence ?? []).map((p) => ({ cp: Number(p.taux), date: new Date(p.date).getTime() }));
+  const tauxMoyen = g.taux_moyen ?? null;
+  const evolution = tauxMoyen !== null && g.taux_moyen_precedent !== null && g.taux_moyen_precedent !== undefined
+    ? tauxMoyen - g.taux_moyen_precedent
+    : null;
 
   // Chiffres clés
   const chiffres = document.getElementById('stats-chiffres');
@@ -666,19 +670,24 @@ async function afficherStatistiques() {
     [String(g.evenements), 'Événements'],
     [String(g.pointes), 'Présences pointées'],
     [g.presents_moyens === null ? '—' : String(g.presents_moyens), 'Présents en moyenne'],
-    [formaterNombre(cpMoyen), 'CP moyen'],
-    [(ecartCp > 0 ? '+' : ecartCp < 0 ? '−' : '') + formaterNombre(Math.abs(ecartCp)), 'CP moyen sur la période']
+    [tauxMoyen === null ? '—' : `${tauxMoyen} %`, 'Taux de présence moyen'],
+    [evolution === null ? '—' : `${evolution > 0 ? '+' : evolution < 0 ? '−' : ''}${Math.abs(evolution)} pts`, 'Vs période précédente']
   ]) {
     const stat = element('div', 'stat');
     stat.append(element('span', 'stat-valeur', valeur), element('span', 'stat-label', libelle));
     chiffres.append(stat);
   }
+  // Couleur du taux moyen (vert / orange / rouge) et de l'évolution
+  chiffres.children[3]?.querySelector('.stat-valeur').classList.add(classePresence(tauxMoyen));
+  if (evolution) chiffres.children[4]?.querySelector('.stat-valeur').classList.add(evolution > 0 ? 'presence-haute' : 'presence-basse');
 
   const zoneGraphique = document.getElementById('stats-graphique');
-  if (points.length) {
-    zoneGraphique.replaceChildren(graphiqueEscalier(points, 'CP moyen de la guilde'));
+  if (points.length >= 2) {
+    zoneGraphique.replaceChildren(graphiqueEscalier(points, 'Taux de présence par événement', { ligne: true, pourcent: true }));
+  } else if (points.length === 1) {
+    zoneGraphique.replaceChildren(element('p', 'absents', `Un seul événement pointé sur la période : ${points[0].cp} % de présence.`));
   } else {
-    zoneGraphique.replaceChildren(element('p', 'absents', "Pas encore d'historique de CP."));
+    zoneGraphique.replaceChildren(element('p', 'absents', 'Aucune présence pointée sur la période.'));
   }
 
   // Événements par type
