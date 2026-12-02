@@ -1,6 +1,6 @@
 # Aegis and Oath
 
-Le QG de votre guilde sur Throne and Liberty : roster, classes, événements et bot Discord.
+Le QG de votre guilde sur Throne and Liberty : roster, classes, événements façon Raid-Helper, teamsheets, présences et statistiques, sur un site web et un bot Discord.
 
 🌐 **Site** : https://aegis-and-oath.pzouania.workers.dev
 
@@ -8,54 +8,57 @@ Le QG de votre guilde sur Throne and Liberty : roster, classes, événements et 
 
 ## Fonctionnalités
 
-### Site web
-- Connexion avec Discord
-- Fiche **Mon personnage** : pseudo en jeu, deux armes, classe (Tank / DPS / Heal) et Combat Power
-  - Avec *Épée et bouclier*, la classe Tank est obligatoire
-- **Prochains événements** : composition, inscription en un clic (synchronisée avec l'annonce Discord), liste des inscrits avec icônes de combos d'armes
-- **Roster** de la guilde : tri par classe, CP, rôle ou date, recherche, filtre par classe, compteurs Tanks / Heals / DPS et CP moyen
-- Chaque membre ne voit que sa propre guilde
+### Site web (5 onglets)
+
+| Onglet | Contenu |
+|---|---|
+| 🛡️ **Personnage** | Pseudo, deux armes, classe (Tank / DPS / Heal, Tank imposé avec *Épée et bouclier*), Combat Power, et graphique **📈 Ma progression** (30 j / 90 j / tout) |
+| 📅 **Événements** | Calendrier mensuel ou liste à venir, inscription en un clic (synchronisée avec Discord), inscrits avec icônes de combos, teamsheet publiée. Staff : création d'événements avec choix du salon, éditeur de teamsheet, pointage des présences |
+| 🏰 **Roster** | Membres triables par classe, CP, rôle, date ; recherche ; filtre par classe ; compteurs Tanks / Heals / DPS. Staff : colonne présence 30 j |
+| 📊 **Stats** | Événements, présences pointées, taux de présence moyen et son évolution, courbe du taux par événement, événements par type, podium des plus assidus. Membres : leur assiduité ; staff : tableau complet |
+| ⚙️ **Réglages** | Chef : salon par défaut des événements, salon des teamsheets |
 
 ### Bot Discord
 
 | Commande | Qui | Description |
 |---|---|---|
-| `/inscription pseudo arme1 arme2 classe cp` | Tous | Crée son personnage depuis Discord |
-| `/perso [pseudo] [arme1] [arme2] [classe] [cp]` | Tous | Modifie son personnage (seulement les champs indiqués) |
-| `/cp valeur` | Tous | Met à jour son Combat Power |
-| `/profil [membre]` | Tous | Affiche sa fiche ou celle d'un membre |
-| `/roster [classe]` | Tous | Roster de la guilde par classe, trié par CP |
-| `/guilde creer nom` | Admins du serveur | Crée la guilde du serveur (le créateur devient chef) |
-| `/guilde rejoindre` | Tous | Rejoint la guilde du serveur |
-| `/guilde quitter` | Membres | Quitte sa guilde (sauf le chef) |
-| `/guilde info` | Tous | Chef, membres, CP moyen et composition |
-| `/guilde ajouter membre` | Chef, officiers, admins | Ajoute un joueur inscrit à la guilde |
-| `/guilde exclure membre` | Chef, officiers, admins | Exclut un membre (seul le chef peut exclure un officier) |
-| `/guilde promouvoir membre` | Chef, admins | Nomme un officier |
-| `/guilde retrograder membre` | Chef, admins | Repasse un officier en membre |
-| `/event creer type titre date heure [description] [cp_min] [tanks] [heals] [dps]` | Chef, officiers, admins | Crée un événement dans le salon |
-| `/event liste` | Tous | Prochains événements avec liens vers les annonces |
-| `/event fermer evenement` | Chef, officiers, admins | Ferme ou rouvre les inscriptions |
-| `/event annuler evenement` | Chef, officiers, admins | Annule un événement |
-| `/event ajouter evenement membre [role]` | Chef, officiers, admins | Inscrit un membre |
-| `/event retirer evenement membre` | Chef, officiers, admins | Désinscrit un membre |
+| `/inscription pseudo arme1 arme2 classe cp` | Tous | Crée son personnage |
+| `/perso [pseudo] [arme1] [arme2] [classe] [cp]` | Tous | Modifie seulement les champs indiqués |
+| `/cp valeur` | Tous | Met à jour son CP |
+| `/profil [membre]` | Tous | Fiche du joueur (présence et progression des autres : staff seulement) |
+| `/roster [classe]` | Tous | Roster par classe avec icônes de combos |
+| `/guilde creer nom` | Admins du serveur | Crée la guilde du serveur |
+| `/guilde rejoindre` · `quitter` · `info` | Tous | Rejoindre, quitter, infos et composition |
+| `/guilde ajouter` · `exclure membre` | Staff, admins | Gestion des membres |
+| `/guilde promouvoir` · `retrograder membre` | Chef, admins | Nommer ou retirer un officier |
+| `/guilde config [salon_teamsheet] [salon_evenements]` | Chef, admins | Salons de la guilde |
+| `/event creer type titre date heure [description] [cp_min] [tanks] [heals] [dps]` | Staff, admins | Crée un événement dans le salon |
+| `/event liste` | Tous | Prochains événements |
+| `/event fermer` · `annuler` · `ajouter` · `retirer` | Staff, admins | Gestion d'un événement |
+| `/teamsheet evenement` | Staff, admins | Éditeur interactif de teamsheet (menus, renommage, répartition auto, publication) |
 
-### Annonces d'événements (style Raid-Helper)
-- Types : 🏰 Siège · 🚩 Guerre de guilde · 🐉 Boss · 🗝️ Donjon · 📌 Autre
-- Date et compte à rebours à l'heure de chaque joueur (saisie en heure de Paris : `06/12` + `21:00`)
-- Sections **Tank / DPS / Heal**, puis **⏰ Retard**, **🪑 Bench**, **❓ Peut-être**, **❌ Absents**
-- Icône du combo d'armes + numéro d'inscription devant chaque pseudo
-- Boutons : Tank · Heal · DPS · Retard · Bench · Peut-être · Absent (re-cliquer = se désinscrire)
-- Limites par rôle avec passage automatique sur le bench, ⚠️ si CP sous le minimum conseillé
-- Mise à jour en direct, que l'inscription vienne de Discord ou du site
+### Événements (style Raid-Helper)
+- Annonce avec sections **Tank / DPS / Heal**, **⏰ Retard**, **🪑 Bench**, **❓ Peut-être**, **❌ Absents**
+- Icône du combo d'armes et numéro d'inscription devant chaque pseudo
+- Boutons Tank · Heal · DPS · Retard · Bench · Peut-être · Absent (re-cliquer = se désinscrire)
+- Limites par rôle avec passage automatique sur le bench, ⚠️ sous le CP minimum
+- **Rappels automatiques** 1 h et 15 min avant (mentions des inscrits)
+- **Fermeture automatique** des inscriptions 30 min avant le début
+- **Teamsheet** en groupes de 6 maximum, groupes nommés, publication avec mentions par groupe, dans le salon de son choix
+- **Présences réelles** pointées après l'événement, bilan publié sur Discord
+
+### Qui voit quoi
+- **Simple membre** : de chacun des autres, seulement pseudo, classe, armes et CP ; ses propres présences, progression et assiduité ; la teamsheet une fois publiée
+- **Staff (chef + officiers)** : tout, y compris présences et progression de chaque membre, et la teamsheet en préparation
+- Ces règles sont appliquées **par la base de données** (RLS et fonctions sécurisées), pas seulement à l'affichage
 
 ---
 
 ## Stack (100 % gratuite)
 
-- **Site** : HTML, CSS et JavaScript, servi par Cloudflare Workers
-- **Bot** : le même Cloudflare Worker (interactions HTTP, sans serveur allumé en permanence)
-- **Base de données et connexion** : Supabase (PostgreSQL + connexion Discord + règles de sécurité RLS)
+- **Site** : HTML, CSS et JavaScript (sans framework), servi par Cloudflare Workers
+- **Bot** : le même Worker (interactions HTTP) + Cron Trigger toutes les 5 minutes (rappels, fermetures)
+- **Base de données et connexion** : Supabase (PostgreSQL, connexion Discord, RLS)
 - **Déploiement** : automatique à chaque commit sur `main` (Cloudflare Workers Builds)
 
 ## Structure
@@ -63,25 +66,45 @@ Le QG de votre guilde sur Throne and Liberty : roster, classes, événements et 
 ```
 aegis-and-oath/
 ├── README.md
-├── wrangler.jsonc              Configuration Cloudflare (Worker + fichiers du site)
+├── wrangler.jsonc              Configuration Cloudflare (Worker, fichiers du site, cron)
 ├── src/
-│   └── index.js                Bot Discord, API d'inscription et routes d'administration
+│   └── index.js                Bot Discord, API du site, tâches automatiques, administration
 ├── public/                     Site web
 │   ├── index.html
 │   ├── style.css
-│   ├── app.js                  Connexion, personnage, événements, roster
+│   ├── app.js
 │   ├── config.js               Adresse et clé publique Supabase
 │   ├── logo.png
 │   └── emojis/                 45 icônes de combos d'armes (v2_xxx_yyy.png)
-└── supabase/                   Scripts SQL, à exécuter dans l'ordre
+└── supabase/                   Scripts SQL, à exécuter dans l'ordre (une seule fois chacun)
+    ├── v0.1-etape1-tables.sql
     ├── v0.3-etape9-guildes.sql
     ├── v0.3-etape12-classes.sql
-    └── v0.4-etape14-evenements.sql
+    ├── v0.4-etape14-evenements.sql
+    ├── v0.5-etape16-rappels.sql
+    ├── v0.5-etape17-teamsheet.sql
+    ├── v0.5-etape17b-noms-groupes.sql
+    ├── v0.5-etape18-presences.sql
+    ├── v0.5-etape19-salon-teamsheet.sql
+    ├── v0.5-etape20-reglages.sql
+    ├── v1.0-etape22-historique-cp.sql
+    ├── v1.0-etape24-visibilite.sql
+    └── v1.0-etape25-taux-presence.sql
 ```
 
-*(Le script initial des tables `profiles` et `personnages`, étape 1, a été exécuté directement dans Supabase.)*
-
 ## Configuration
+
+### Secrets Cloudflare (Settings → Variables and secrets, type **Secret**)
+
+| Nom | Contenu |
+|---|---|
+| `DISCORD_APP_ID` | Application ID du portail Discord |
+| `DISCORD_PUBLIC_KEY` | Clé publique du portail Discord |
+| `DISCORD_BOT_TOKEN` | Token du bot |
+| `SUPABASE_SECRET_KEY` | Clé secrète Supabase (`sb_secret_…`) |
+| `ADMIN_KEY` | Mot de passe des routes d'administration (lettres et chiffres) |
+
+⚠️ Ces valeurs ne doivent **jamais** apparaître dans le dépôt. Seule la clé publique Supabase (`sb_publishable_…`) est dans `public/config.js`.
 
 ### Portail Discord
 - **Interactions Endpoint URL** : `https://aegis-and-oath.pzouania.workers.dev/interactions`
@@ -98,9 +121,10 @@ aegis-and-oath/
 |---|---|
 | `/admin/enregistrer-commandes?cle=ADMIN_KEY` | Après chaque ajout ou modification de commande |
 | `/admin/installer-emojis?cle=ADMIN_KEY` | Après un changement d'icônes (recharger jusqu'à « à jour ») |
+| `/admin/taches?cle=ADMIN_KEY` | Lancer tout de suite les rappels et fermetures (test) |
 
 ### Ajouter une arme
-1. L'ajouter dans `ARMES` (et `CODES_ARMES`) dans `public/app.js` **et** `src/index.js`
+1. L'ajouter dans `ARMES` et `CODES_ARMES` dans `public/app.js` **et** `src/index.js`
 2. Générer les icônes de ses nouveaux combos dans `public/emojis/`
 3. Lancer `/admin/enregistrer-commandes` puis `/admin/installer-emojis`
 
@@ -110,10 +134,10 @@ aegis-and-oath/
 
 - [x] **v0.1** : connexion Discord, page « Mon personnage »
 - [x] **v0.2** : bot Discord avec `/profil` et `/cp`
-- [x] **v0.3** : guildes, rôles (chef / officier / membre), roster, classes, `/inscription`, `/perso`
-- [x] **v0.4** : événements et inscriptions façon Raid-Helper, sur Discord et sur le site
-- [ ] **v0.5** : rappels automatiques avant les événements, suivi des présences réelles
-- [ ] **v1.0** : statistiques (taux de présence, progression du CP par membre et pour la guilde)
+- [x] **v0.3** : guildes, rôles, roster, classes, `/inscription`, `/perso`
+- [x] **v0.4** : événements et inscriptions façon Raid-Helper, sur Discord et sur le site, calendrier
+- [x] **v0.5** : rappels, fermeture auto, teamsheets (site et Discord), présences, salons configurables, création d'événements sur le site
+- [x] **v1.0** : historique du CP, statistiques de présence, visibilité membre / staff
 
 ---
 
