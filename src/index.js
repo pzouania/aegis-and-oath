@@ -405,8 +405,15 @@ async function commandeProfil(interaction, env) {
 
   const maj = Math.floor(new Date(perso.updated_at).getTime() / 1000);
   const armes = [perso.arme_1, perso.arme_2].filter(Boolean).join(' + ') || 'Non renseignées';
-  const progression = await progressionCp(env, profil.id, perso.cp, 30);
-  const presence = await tauxPresenceBot(env, profil, 30);
+  // Présence et progression d'un autre membre : réservées au staff (chef, officiers, admins du serveur)
+  let voirTout = soiMeme;
+  if (!soiMeme) {
+    const guilde = await trouverGuildeServeur(env, interaction.guild_id);
+    const auteur = await trouverProfil(env, auteurId);
+    voirTout = Boolean(guilde) && estOrganisateur(interaction, auteur, guilde);
+  }
+  const progression = voirTout ? await progressionCp(env, profil.id, perso.cp, 30) : null;
+  const presence = voirTout ? await tauxPresenceBot(env, profil, 30) : null;
 
   return {
     type: 4,
@@ -419,8 +426,12 @@ async function commandeProfil(interaction, env) {
           { name: 'Armes', value: armes, inline: true },
           { name: 'Combat Power', value: `**${formaterNombre(perso.cp)}**`, inline: true },
           { name: 'Mis à jour', value: `<t:${maj}:R>`, inline: true },
-          { name: 'Progression (30 jours)', value: progression, inline: true },
-          { name: 'Présence (30 jours)', value: presence, inline: true }
+          ...(voirTout
+            ? [
+                { name: 'Progression (30 jours)', value: progression, inline: true },
+                { name: 'Présence (30 jours)', value: presence, inline: true }
+              ]
+            : [])
         ],
         footer: { text: `Discord : ${profil.pseudo_discord ?? 'inconnu'} · Aegis and Oath` }
       }],
