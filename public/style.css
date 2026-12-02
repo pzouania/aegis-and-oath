@@ -501,7 +501,36 @@ body {
 
 /* Teamsheet */
 .evenement-info-discret { margin: 0 0 8px; font-size: 13px; color: #8FA6C6; }
-.btn-teamsheet { margin-top: 14px; }
+.actions-officier { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.evenement-presences { margin: 10px 0 0; font-weight: 600; color: #7FE0A8; }
+
+.pointage { display: flex; flex-direction: column; gap: 6px; }
+.pointage .groupe-titre { margin-top: 6px; }
+.pointage-ligne {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: 1px solid rgba(180, 204, 235, 0.2);
+  border-radius: 8px;
+  background: #0A1630;
+  cursor: pointer;
+}
+.pointage-ligne.venu { border-color: #3FCF8E; background: rgba(63, 207, 142, 0.1); }
+.pointage-ligne input { width: 20px; height: 20px; accent-color: #3FCF8E; flex-shrink: 0; }
+.pointage-ajout { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pointage-ajout label { font-size: 14px; font-weight: 600; color: #B4CCEB; width: 100%; }
+.pointage-ajout select {
+  flex: 1 1 240px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid rgba(180, 204, 235, 0.35);
+  border-radius: 8px;
+  background: #0A1630;
+  color: #DCE6F5;
+  font: 400 15px 'Inter', system-ui, sans-serif;
+}
 
 .editeur { display: flex; flex-direction: column; gap: 12px; }
 .ts-entete { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

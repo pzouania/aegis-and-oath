@@ -348,6 +348,7 @@ async function chargerRoster() {
     const profil = premier(m.profiles);
     const perso = premier(profil?.personnages);
     return {
+      profilId: m.profil_id,
       role: m.role,
       pseudo: perso?.pseudo_jeu ?? profil?.pseudo_discord ?? '?',
       discord: profil?.pseudo_discord ?? '',
@@ -443,7 +444,7 @@ function comparer(a, b) {
 // ---------- Événements ----------
 
 const CHAMPS_EVENEMENT =
-  'id, type, titre, description, debut, cp_min, limite_tank, limite_heal, limite_dps, ferme, nb_groupes, noms_groupes, ' +
+  'id, type, titre, description, debut, cp_min, limite_tank, limite_heal, limite_dps, ferme, nb_groupes, noms_groupes, presences_pointees, presences(profil_id, venu), ' +
   'inscriptions(profil_id, statut, role, inscrit_le, groupe, place, profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, cp)))';
 
 async function chargerEvenements() {
@@ -698,11 +699,30 @@ function carteEvenement(e) {
     blocTs.append(vueTeamsheet(places, e.nb_groupes ?? 4, e.noms_groupes ?? []));
     carte.append(blocTs);
   }
+  // Présences (une fois l'événement commencé)
+  const commence = debutMs <= Date.now();
+  if (commence && e.presences_pointees) {
+    const presences = e.presences ?? [];
+    const venus = presences.filter((p) => p.venu).length;
+    const ma = presences.find((p) => p.profil_id === profilId);
+    carte.append(element('p', 'evenement-presences',
+      `📋 Présences pointées : ${venus} joueur${venus > 1 ? 's' : ''} présent${venus > 1 ? 's' : ''}` +
+        (ma ? (ma.venu ? ' · ✅ tu étais présent' : ' · ❌ tu étais absent') : '')));
+  }
+
   if (monRole === 'chef' || monRole === 'officier') {
-    const boutonTs = element('button', 'btn-petit btn-teamsheet', '🧩 Préparer la teamsheet');
+    const actionsOfficier = element('div', 'actions-officier');
+    const boutonTs = element('button', 'btn-petit', '🧩 Préparer la teamsheet');
     boutonTs.type = 'button';
     boutonTs.addEventListener('click', () => ouvrirTeamsheet(e, inscrits));
-    carte.append(boutonTs);
+    actionsOfficier.append(boutonTs);
+    if (commence) {
+      const boutonPresences = element('button', 'btn-petit', e.presences_pointees ? '📋 Modifier les présences' : '📋 Pointer les présences');
+      boutonPresences.type = 'button';
+      boutonPresences.addEventListener('click', () => ouvrirPresences(e, inscrits));
+      actionsOfficier.append(boutonPresences);
+    }
+    carte.append(actionsOfficier);
   }
 
   return carte;
@@ -776,11 +796,169 @@ function ouvrirTeamsheet(e, inscrits) {
 function fermerTeamsheet(recharger = true) {
   if (editeurTeamsheet.hidden) return;
   ts = null;
+  pr = null;
   editeurTeamsheet.hidden = true;
   editeurTeamsheet.replaceChildren();
   listeEvenements.hidden = false;
   document.querySelector('.evenements-entete').hidden = false;
   if (recharger) chargerEvenements();
+}
+
+// ---------- Pointage des présences ----------
+
+let pr = null; // { evenement, lignes: [{ joueur, venu, origine }], publier }
+
+function ouvrirPresences(e, inscrits) {
+  const dejaPointe = new Map((e.presences ?? []).map((p) => [p.profil_id, p.venu]));
+  const lignes = inscrits.map((j) => ({
+    joueur: j,
+    // Par défaut : présents et retards cochés ; sinon le pointage déjà enregistré
+    venu: dejaPointe.has(j.profilId) ? dejaPointe.get(j.profilId) : ['present', 'retard'].includes(j.statut),
+    origine: 'inscrit'
+  }));
+  // Joueurs pointés lors d'un précédent pointage sans être inscrits
+  for (const [id, venu] of dejaPointe) {
+    if (lignes.some((l) => l.joueur.profilId === id)) continue;
+    const m = membresRoster.find((x) => x.profilId === id);
+    if (m) lignes.push({ joueur: joueurDepuisRoster(m), venu, origine: 'ajoute' });
+  }
+  pr = { evenement: e, lignes, publier: true };
+
+  zoneCalendrier.hidden = true;
+  titreJour.hidden = true;
+  evenementsVide.hidden = true;
+  listeEvenements.hidden = true;
+  document.querySelector('.evenements-entete').hidden = true;
+  editeurTeamsheet.hidden = false;
+  dessinerPresences();
+  editeurTeamsheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function joueurDepuisRoster(m) {
+  return { profilId: m.profilId, nom: m.pseudo, role: m.classe, arme1: m.arme1, arme2: m.arme2, cp: m.cp, statut: null };
+}
+
+function dessinerPresences(message) {
+  const e = pr.evenement;
+  const racine = document.createDocumentFragment();
+
+  const entete = element('div', 'ts-entete');
+  const retour = element('button', 'btn-petit', '← Retour');
+  retour.type = 'button';
+  retour.addEventListener('click', () => fermerTeamsheet());
+  entete.append(retour, element('h3', 'evenement-titre', `📋 Présences — ${e.titre}`));
+  racine.append(entete);
+
+  // Bilan en direct
+  const venus = pr.lignes.filter((l) => l.venu).length;
+  const inscritsActifs = pr.lignes.filter((l) => ['present', 'retard'].includes(l.joueur.statut));
+  const inscritsVenus = inscritsActifs.filter((l) => l.venu).length;
+  const bilan = element('div', 'stats');
+  for (const [valeur, libelle] of [
+    [venus, 'Présents'],
+    [`${inscritsVenus}/${inscritsActifs.length}`, 'Inscrits venus'],
+    [pr.lignes.filter((l) => l.venu && !['present', 'retard'].includes(l.joueur.statut)).length, 'Sans inscription'],
+    [inscritsActifs.length - inscritsVenus, 'Inscrits absents']
+  ]) {
+    const stat = element('div', 'stat');
+    stat.append(element('span', 'stat-valeur', String(valeur)), element('span', 'stat-label', libelle));
+    bilan.append(stat);
+  }
+  racine.append(bilan);
+
+  const zoneMessage = element('p', 'ts-message', message ?? '');
+  zoneMessage.setAttribute('role', 'status');
+  zoneMessage.hidden = !message;
+  racine.append(zoneMessage);
+
+  // Listes à cocher
+  const sections = [
+    ['⚔️ Inscrits (présents et retards)', (l) => ['present', 'retard'].includes(l.joueur.statut)],
+    ['🪑 Bench', (l) => l.joueur.statut === 'banc'],
+    ['❓ Peut-être et absents', (l) => ['peut_etre', 'absent'].includes(l.joueur.statut)],
+    ['➕ Ajoutés (non inscrits)', (l) => l.origine === 'ajoute']
+  ];
+  for (const [titre, filtre] of sections) {
+    const lignes = pr.lignes.filter(filtre);
+    if (!lignes.length) continue;
+    const bloc = element('div', 'pointage');
+    bloc.append(element('h4', 'groupe-titre', `${titre} (${lignes.filter((l) => l.venu).length}/${lignes.length})`));
+    for (const l of lignes) {
+      const label = element('label', 'pointage-ligne' + (l.venu ? ' venu' : ''));
+      const coche = document.createElement('input');
+      coche.type = 'checkbox';
+      coche.checked = l.venu;
+      coche.addEventListener('change', () => { l.venu = coche.checked; dessinerPresences(); });
+      label.append(coche, puceJoueur(l.joueur));
+      bloc.append(label);
+    }
+    racine.append(bloc);
+  }
+
+  // Ajouter un membre venu sans s'être inscrit
+  const dejaListes = new Set(pr.lignes.map((l) => l.joueur.profilId));
+  const autres = membresRoster.filter((m) => m.profilId && !dejaListes.has(m.profilId)).sort((a, b) => a.pseudo.localeCompare(b.pseudo, 'fr'));
+  if (autres.length) {
+    const ajout = element('div', 'pointage-ajout');
+    const libelle = element('label', '', 'Ajouter un membre venu sans s\'inscrire');
+    libelle.htmlFor = 'pointage-membre';
+    const select = document.createElement('select');
+    select.id = 'pointage-membre';
+    select.append(new Option('Choisir un membre…', ''));
+    for (const m of autres) select.append(new Option(`${m.pseudo} (${m.classe || '?'} · ${formaterNombre(m.cp)} CP)`, m.profilId));
+    const bouton = boutonOutil('➕ Ajouter', () => {
+      const m = membresRoster.find((x) => x.profilId === select.value);
+      if (!m) return;
+      pr.lignes.push({ joueur: joueurDepuisRoster(m), venu: true, origine: 'ajoute' });
+      dessinerPresences();
+    });
+    ajout.append(libelle, select, bouton);
+    racine.append(ajout);
+  }
+
+  // Actions
+  const outils = element('div', 'ts-outils');
+  outils.append(
+    boutonOutil('Tout cocher', () => { pr.lignes.forEach((l) => { l.venu = true; }); dessinerPresences(); }),
+    boutonOutil('Tout décocher', () => { pr.lignes.forEach((l) => { l.venu = false; }); dessinerPresences(); })
+  );
+  const enregistrer = boutonOutil('💾 Enregistrer les présences', sauverPresences);
+  enregistrer.classList.add('ts-principal');
+  const caseBilan = element('label', 'ts-mention');
+  const coche = document.createElement('input');
+  coche.type = 'checkbox';
+  coche.checked = pr.publier;
+  coche.addEventListener('change', () => { pr.publier = coche.checked; });
+  caseBilan.append(coche, document.createTextNode(' Publier le bilan sur Discord'));
+  outils.append(enregistrer, caseBilan);
+  racine.append(outils);
+
+  editeurTeamsheet.replaceChildren(racine);
+}
+
+async function sauverPresences() {
+  for (const b of editeurTeamsheet.querySelectorAll('.ts-outils button')) b.disabled = true;
+  const { data: { session } } = await supabase.auth.getSession();
+  let message;
+  try {
+    const r = await fetch('/api/presences', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token ?? ''}` },
+      body: JSON.stringify({
+        evenement_id: pr.evenement.id,
+        presences: pr.lignes.map((l) => ({ profil_id: l.joueur.profilId, venu: l.venu })),
+        publier: pr.publier
+      })
+    });
+    const resultat = await r.json();
+    if (!r.ok) throw new Error(resultat.erreur ?? 'Erreur inconnue.');
+    pr.evenement.presences_pointees = true;
+    pr.evenement.presences = pr.lignes.map((l) => ({ profil_id: l.joueur.profilId, venu: l.venu }));
+    message = resultat.avertissement ?? (pr.publier ? '✅ Présences enregistrées et bilan publié sur Discord.' : '✅ Présences enregistrées.');
+  } catch (erreur) {
+    message = '❌ ' + erreur.message;
+  }
+  dessinerPresences(message);
 }
 
 function dessinerTeamsheet(message) {
