@@ -163,6 +163,7 @@ const COMMANDES = [
         type: 1, name: 'config', description: 'Réglages de la guilde (chef, admins)',
         options: [
           { type: 7, name: 'salon_teamsheet', description: 'Salon où publier les teamsheets', required: false, channel_types: [0, 5] },
+          { type: 7, name: 'salon_evenements', description: 'Salon proposé par défaut pour les événements créés sur le site', required: false, channel_types: [0, 5] },
           { type: 5, name: 'retirer_salon_teamsheet', description: "Publier à nouveau les teamsheets sous l'annonce", required: false }
         ]
       },
@@ -193,6 +194,17 @@ export default {
     if (url.pathname === '/api/teamsheet' && request.method === 'POST') {
       try {
         return await apiTeamsheet(request, env);
+      } catch (erreur) {
+        console.error(erreur);
+        return json({ erreur: `Erreur du serveur : ${erreur.message}`.slice(0, 500) }, 500);
+      }
+    }
+    if (url.pathname === '/api/salons' || url.pathname === '/api/reglages' || url.pathname === '/api/evenements') {
+      try {
+        if (url.pathname === '/api/salons' && request.method === 'GET') return await apiSalons(request, env);
+        if (url.pathname === '/api/reglages' && request.method === 'POST') return await apiReglages(request, env);
+        if (url.pathname === '/api/evenements' && request.method === 'POST') return await apiCreerEvenement(request, env);
+        return json({ erreur: 'Méthode non autorisée.' }, 405);
       } catch (erreur) {
         console.error(erreur);
         return json({ erreur: `Erreur du serveur : ${erreur.message}`.slice(0, 500) }, 500);
@@ -664,7 +676,17 @@ async function configGuilde(interaction, env, sous, guilde, profil) {
   }
 
   const salon = sous.options?.find((o) => o.name === 'salon_teamsheet')?.value;
+  const salonEvenements = sous.options?.find((o) => o.name === 'salon_evenements')?.value;
   const retirer = sous.options?.find((o) => o.name === 'retirer_salon_teamsheet')?.value === true;
+
+  if (salonEvenements) {
+    await supabase(env, `guildes?id=eq.${guilde.id}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ salon_evenements_id: salonEvenements })
+    });
+    if (!salon && !retirer) return reponse(`✅ Les événements créés sur le site seront proposés dans <#${salonEvenements}>.`, true);
+  }
 
   if (salon) {
     await supabase(env, `guildes?id=eq.${guilde.id}`, {
@@ -688,8 +710,9 @@ async function configGuilde(interaction, env, sous, guilde, profil) {
 
   return reponse(
     `⚙️ **Réglages de ${guilde.nom}**\n` +
+      `📅 Salon par défaut des événements (site) : ${guilde.salon_evenements_id ? `<#${guilde.salon_evenements_id}>` : 'aucun'}\n` +
       `🧩 Salon des teamsheets : ${guilde.salon_teamsheet_id ? `<#${guilde.salon_teamsheet_id}>` : "sous l'annonce de chaque événement"}\n\n` +
-      'Pour changer : `/guilde config salon_teamsheet:#salon`',
+      'Pour changer : `/guilde config salon_teamsheet:#salon` ou `salon_evenements:#salon` (aussi possible sur le site, onglet Réglages)',
     true
   );
 }
@@ -914,40 +937,160 @@ async function creerEvenement(interaction, env, guilde, profil, opt) {
   if (!debut) {
     return reponse('Date ou heure invalide. Exemples : date `06/12` ou `06/12/2026`, heure `21:00` ou `21h`.', true);
   }
-  if (debut.getTime() < Date.now()) {
-    return reponse('Cette date est déjà passée.', true);
+  const resultat = await creerEtAnnoncer(env, guilde, profil, {
+    type: opt('type'),
+    titre: opt('titre'),
+    description: opt('description'),
+    debut,
+    cp_min: opt('cp_min'),
+    tanks: opt('tanks'),
+    heals: opt('heals'),
+    dps: opt('dps')
+  }, interaction.channel_id);
+  if (resultat.erreur) return reponse(resultat.erreur, true);
+  return reponse(`✅ Événement **${resultat.evenement.titre}** créé ! Les membres peuvent s'inscrire avec les boutons.`, true);
+}
+
+// Crée l'événement et poste son annonce dans le salon choisi (commun à Discord et au site)
+async function creerEtAnnoncer(env, guilde, profil, d, salonId) {
+  const entier = (v, max) => (v === null || v === undefined || v === '' ? null : Number(v));
+  const champs = {
+    cp_min: entier(d.cp_min),
+    limite_tank: entier(d.tanks),
+    limite_heal: entier(d.heals),
+    limite_dps: entier(d.dps)
+  };
+  for (const [nom, v] of Object.entries(champs)) {
+    const max = nom === 'cp_min' ? 100000 : 100;
+    if (v !== null && (!Number.isInteger(v) || v < 0 || v > max)) return { erreur: `Valeur invalide pour ${nom.replace('limite_', '')}.` };
   }
+  const titre = String(d.titre ?? '').trim();
+  const description = String(d.description ?? '').trim();
+  if (!TYPES_EVENEMENT.includes(d.type)) return { erreur: "Type d'événement invalide." };
+  if (titre.length < 2 || titre.length > 80) return { erreur: 'Le titre doit faire entre 2 et 80 caractères.' };
+  if (description.length > 500) return { erreur: 'La description fait 500 caractères maximum.' };
+  if (!(d.debut instanceof Date) || Number.isNaN(d.debut.getTime())) return { erreur: 'Date ou heure invalide.' };
+  if (d.debut.getTime() < Date.now()) return { erreur: 'Cette date est déjà passée.' };
+  if (!salonId) return { erreur: 'Choisis un salon pour l\'annonce.' };
 
   const lignes = await supabase(env, 'evenements', {
     method: 'POST',
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify({
       guilde_id: guilde.id,
-      type: opt('type'),
-      titre: opt('titre').trim(),
-      description: opt('description')?.trim() || null,
-      debut: debut.toISOString(),
-      cp_min: opt('cp_min') ?? null,
-      limite_tank: opt('tanks') ?? null,
-      limite_heal: opt('heals') ?? null,
-      limite_dps: opt('dps') ?? null,
+      type: d.type,
+      titre,
+      description: description || null,
+      debut: d.debut.toISOString(),
+      ...champs,
       createur_id: profil?.id ?? null,
-      discord_channel_id: interaction.channel_id
+      discord_channel_id: salonId
     })
   });
   const evenement = lignes[0];
 
   // Le bot poste l'annonce dans le salon (il pourra la modifier à chaque inscription)
   const contenu = await contenuMessage(env, evenement.id);
-  const r = await discord(env, `/channels/${interaction.channel_id}/messages`, 'POST', contenu);
+  const r = await discord(env, `/channels/${salonId}/messages`, 'POST', contenu);
   if (!r.ok) {
     await supabase(env, `evenements?id=eq.${evenement.id}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
-    return reponse("Je n'ai pas pu poster l'annonce dans ce salon. Vérifie que le bot a le droit d'y voir les messages et d'en envoyer.", true);
+    return { erreur: "Le bot n'a pas pu poster l'annonce dans ce salon. Vérifie qu'il a les droits Voir le salon, Envoyer des messages et Intégrer des liens." };
   }
   const message = await r.json();
   await modifierEvenement(env, evenement.id, { discord_message_id: message.id });
+  return { evenement };
+}
 
-  return reponse(`✅ Événement **${evenement.titre}** créé ! Les membres peuvent s'inscrire avec les boutons.`, true);
+// ---------- API du site : salons, réglages, création d'événements ----------
+
+// Salons texte du serveur Discord de la guilde, triés comme dans Discord
+async function salonsDuServeur(env, discordGuildId) {
+  const r = await discord(env, `/guilds/${discordGuildId}/channels`, 'GET');
+  if (!r.ok) throw new Error(`Discord ${r.status} : liste des salons impossible`);
+  const tous = await r.json();
+  const categories = new Map(tous.filter((c) => c.type === 4).map((c) => [c.id, c]));
+  return tous
+    .filter((c) => c.type === 0 || c.type === 5)
+    .map((c) => ({ id: c.id, nom: c.name, categorie: categories.get(c.parent_id)?.name ?? '', pos: [categories.get(c.parent_id)?.position ?? -1, c.position] }))
+    .sort((a, b) => a.pos[0] - b.pos[0] || a.pos[1] - b.pos[1])
+    .map(({ id, nom, categorie }) => ({ id, nom, categorie }));
+}
+
+// Vérifie que l'utilisateur du site est chef (ou officier si autorisé) et renvoie sa guilde
+async function guildeDuResponsable(request, env, officiersAutorises) {
+  const { profil, erreur } = await profilDepuisJeton(request, env);
+  if (erreur) return { erreur };
+  const rang = profil?.membre?.role;
+  if (rang !== 'chef' && !(officiersAutorises && rang === 'officier')) {
+    return { erreur: json({ erreur: officiersAutorises ? 'Réservé au chef et aux officiers.' : 'Réservé au chef de guilde.' }, 403) };
+  }
+  const guilde = (await supabase(
+    env,
+    `guildes?id=eq.${profil.membre.guilde_id}&select=id,nom,discord_guild_id,salon_evenements_id,salon_teamsheet_id`
+  ))[0];
+  return { profil, guilde };
+}
+
+// GET /api/salons
+async function apiSalons(request, env) {
+  const { guilde, erreur } = await guildeDuResponsable(request, env, true);
+  if (erreur) return erreur;
+  return json({
+    salons: await salonsDuServeur(env, guilde.discord_guild_id),
+    salon_evenements_id: guilde.salon_evenements_id,
+    salon_teamsheet_id: guilde.salon_teamsheet_id
+  });
+}
+
+// POST /api/reglages : { salon_evenements_id, salon_teamsheet_id } (vide = aucun)
+async function apiReglages(request, env) {
+  const { guilde, erreur } = await guildeDuResponsable(request, env, false);
+  if (erreur) return erreur;
+  let corps;
+  try {
+    corps = await request.json();
+  } catch {
+    return json({ erreur: 'Requête invalide.' }, 400);
+  }
+  const salons = new Set((await salonsDuServeur(env, guilde.discord_guild_id)).map((c) => c.id));
+  const valeur = (v) => (v ? String(v) : null);
+  const reglages = {
+    salon_evenements_id: valeur(corps.salon_evenements_id),
+    salon_teamsheet_id: valeur(corps.salon_teamsheet_id)
+  };
+  for (const v of Object.values(reglages)) {
+    if (v && !salons.has(v)) return json({ erreur: "Un des salons choisis n'existe pas sur le serveur." }, 400);
+  }
+  await supabase(env, `guildes?id=eq.${guilde.id}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify(reglages)
+  });
+  return json({ ok: true });
+}
+
+// POST /api/evenements : { type, titre, date: "AAAA-MM-JJ", heure: "HH:MM", description, cp_min, tanks, heals, dps, salon_id }
+async function apiCreerEvenement(request, env) {
+  const { profil, guilde, erreur } = await guildeDuResponsable(request, env, true);
+  if (erreur) return erreur;
+  let corps;
+  try {
+    corps = await request.json();
+  } catch {
+    return json({ erreur: 'Requête invalide.' }, 400);
+  }
+
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(corps.date ?? '');
+  const h = /^(\d{2}):(\d{2})$/.exec(corps.heure ?? '');
+  if (!d || !h) return json({ erreur: 'Date ou heure invalide.' }, 400);
+  const debut = heureParisVersDate(Number(d[1]), Number(d[2]), Number(d[3]), Number(h[1]), Number(h[2]));
+
+  const salons = new Set((await salonsDuServeur(env, guilde.discord_guild_id)).map((c) => c.id));
+  if (!salons.has(String(corps.salon_id ?? ''))) return json({ erreur: "Ce salon n'existe pas sur le serveur." }, 400);
+
+  const resultat = await creerEtAnnoncer(env, guilde, profil, { ...corps, debut }, String(corps.salon_id));
+  if (resultat.erreur) return json({ erreur: resultat.erreur }, 400);
+  return json({ ok: true, id: resultat.evenement.id, debut: resultat.evenement.debut });
 }
 
 async function listeEvenements(env, guilde) {
@@ -1868,7 +2011,7 @@ async function trouverGuildeServeur(env, serveurId) {
   if (!serveurId) return null;
   const lignes = await supabase(
     env,
-    `guildes?discord_guild_id=eq.${encodeURIComponent(serveurId)}&select=id,nom,discord_guild_id,salon_teamsheet_id`
+    `guildes?discord_guild_id=eq.${encodeURIComponent(serveurId)}&select=id,nom,discord_guild_id,salon_teamsheet_id,salon_evenements_id`
   );
   return lignes[0] ?? null;
 }
