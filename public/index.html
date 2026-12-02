@@ -75,6 +75,19 @@
         <p id="succes" class="succes" role="status" hidden>Personnage enregistré.</p>
         <p id="maj" class="maj" hidden></p>
       </form>
+
+      <section id="progression" class="progression" hidden aria-labelledby="titre-progression">
+        <div class="evenements-entete">
+          <h2 id="titre-progression" class="sous-titre">📈 Ma progression</h2>
+          <div class="bascule" role="group" aria-label="Période">
+            <button type="button" class="bascule-bouton" data-periode="30" aria-pressed="true">30 j</button>
+            <button type="button" class="bascule-bouton" data-periode="90" aria-pressed="false">90 j</button>
+            <button type="button" class="bascule-bouton" data-periode="0" aria-pressed="false">Tout</button>
+          </div>
+        </div>
+        <div class="stats" id="progression-stats"></div>
+        <div id="progression-graphique" class="graphique"></div>
+      </section>
     </section>
 
     <!-- Onglet : Événements -->

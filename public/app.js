@@ -214,6 +214,7 @@ async function afficher(session) {
   vueAccueil.hidden = false;
 
   await chargerPersonnage();
+  await chargerProgression();
   await chargerRoster();
 }
 
@@ -290,6 +291,7 @@ formulaire.addEventListener('submit', async (event) => {
 
   zoneSucces.hidden = false;
   afficherMaj(data.updated_at);
+  await chargerProgression();
   await chargerRoster(); // met à jour ta ligne dans le roster
 });
 
@@ -315,6 +317,123 @@ function definirClasse(valeur) {
   for (const radio of champsClasse) {
     radio.checked = radio.value === valeur;
   }
+}
+
+// ---------- Progression du CP ----------
+
+let historiqueCp = [];
+let periodeProgression = 30;
+
+for (const bouton of document.querySelectorAll('[data-periode]')) {
+  bouton.addEventListener('click', () => {
+    periodeProgression = Number(bouton.dataset.periode);
+    for (const b of document.querySelectorAll('[data-periode]')) b.setAttribute('aria-pressed', String(b === bouton));
+    dessinerProgression();
+  });
+}
+
+async function chargerProgression() {
+  const { data, error } = await supabase
+    .from('historique_cp')
+    .select('cp, enregistre_le')
+    .eq('profil_id', profilId)
+    .order('enregistre_le', { ascending: true });
+  // Historique pas encore installé ou vide : on n'affiche rien
+  if (error || !data.length) {
+    document.getElementById('progression').hidden = true;
+    return;
+  }
+  historiqueCp = data.map((h) => ({ cp: h.cp, date: new Date(h.enregistre_le).getTime() }));
+  document.getElementById('progression').hidden = false;
+  dessinerProgression();
+}
+
+function dessinerProgression() {
+  const maintenant = Date.now();
+  const debut = periodeProgression ? maintenant - periodeProgression * 86400000 : historiqueCp[0].date;
+
+  // Valeur au début de la période = dernière valeur connue avant, puis les changements de la période
+  const avant = historiqueCp.filter((h) => h.date <= debut).at(-1);
+  const points = [
+    ...(avant ? [{ cp: avant.cp, date: debut }] : []),
+    ...historiqueCp.filter((h) => h.date > debut)
+  ];
+  if (!points.length) points.push({ cp: historiqueCp.at(-1).cp, date: debut });
+  points.push({ cp: points.at(-1).cp, date: maintenant }); // prolonge jusqu'à aujourd'hui
+
+  const cpDepart = points[0].cp;
+  const cpActuel = points.at(-1).cp;
+  const ecart = cpActuel - cpDepart;
+  const meilleur = Math.max(...points.map((p) => p.cp));
+
+  const stats = document.getElementById('progression-stats');
+  stats.replaceChildren();
+  for (const [valeur, libelle] of [
+    [formaterNombre(cpActuel), 'CP actuel'],
+    [(ecart > 0 ? '+' : ecart < 0 ? '−' : '') + formaterNombre(Math.abs(ecart)), periodeProgression ? `Sur ${periodeProgression} jours` : 'Depuis le début'],
+    [cpDepart ? `${ecart >= 0 ? '+' : '−'}${String(Math.abs(Math.round((ecart / cpDepart) * 1000) / 10)).replace('.', ',')} %` : '—', 'Évolution'],
+    [formaterNombre(meilleur), 'Meilleur CP']
+  ]) {
+    const stat = element('div', 'stat');
+    stat.append(element('span', 'stat-valeur', valeur), element('span', 'stat-label', libelle));
+    stats.append(stat);
+  }
+
+  document.getElementById('progression-graphique').replaceChildren(graphiqueEscalier(points, 'Combat Power'));
+}
+
+// Courbe en escalier (le CP reste constant entre deux changements), en SVG
+function graphiqueEscalier(points, libelle) {
+  const L = 640, H = 240, mg = { haut: 16, droite: 16, bas: 32, gauche: 56 };
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${L} ${H}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `${libelle} : de ${formaterNombre(points[0].cp)} à ${formaterNombre(points.at(-1).cp)}`);
+
+  const x0 = points[0].date, x1 = Math.max(points.at(-1).date, x0 + 1);
+  // Axe vertical arrondi à des valeurs « rondes » (50, 100, 250, 500…)
+  const bas = Math.min(...points.map((p) => p.cp)), haut = Math.max(...points.map((p) => p.cp));
+  const brut = Math.max(50, (haut - bas) / 4);
+  const puissance = 10 ** Math.floor(Math.log10(brut));
+  const pas = [1, 2, 2.5, 5, 10].map((f) => f * puissance).find((v) => v >= brut);
+  const yMin = Math.max(0, Math.floor(bas / pas) * pas - (bas % pas === 0 ? pas : 0));
+  const yMax = Math.ceil(haut / pas) * pas + (haut % pas === 0 ? pas : 0);
+  const X = (t) => mg.gauche + ((t - x0) / (x1 - x0)) * (L - mg.gauche - mg.droite);
+  const Y = (v) => H - mg.bas - ((v - yMin) / (yMax - yMin)) * (H - mg.haut - mg.bas);
+
+  const ajouter = (balise, attributs, texte) => {
+    const el = document.createElementNS(ns, balise);
+    for (const [k, v] of Object.entries(attributs)) el.setAttribute(k, v);
+    if (texte !== undefined) el.textContent = texte;
+    svg.append(el);
+    return el;
+  };
+
+  // Lignes de repère et valeurs
+  for (let v = yMin; v <= yMax; v += pas) {
+    ajouter('line', { x1: mg.gauche, x2: L - mg.droite, y1: Y(v), y2: Y(v), class: 'g-grille' });
+    ajouter('text', { x: mg.gauche - 8, y: Y(v) + 4, 'text-anchor': 'end', class: 'g-texte' }, formaterNombre(Math.round(v)));
+  }
+  // Dates de début et de fin
+  const date = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  ajouter('text', { x: mg.gauche, y: H - 10, class: 'g-texte' }, date(x0));
+  ajouter('text', { x: L - mg.droite, y: H - 10, 'text-anchor': 'end', class: 'g-texte' }, date(x1));
+
+  // Escalier
+  let d = `M ${X(points[0].date)} ${Y(points[0].cp)}`;
+  for (let i = 1; i < points.length; i++) d += ` H ${X(points[i].date)} V ${Y(points[i].cp)}`;
+  ajouter('path', { d: `${d} V ${H - mg.bas} H ${X(points[0].date)} Z`, class: 'g-aire' });
+  ajouter('path', { d, class: 'g-ligne' });
+
+  // Points (sauf le prolongement jusqu'à aujourd'hui), avec infobulle
+  points.slice(0, -1).forEach((p, i) => {
+    const c = ajouter('circle', { cx: X(p.date), cy: Y(p.cp), r: 4, class: 'g-point' });
+    const titre = document.createElementNS(ns, 'title');
+    titre.textContent = `${date(p.date)} : ${formaterNombre(p.cp)} CP`;
+    c.append(titre);
+  });
+  return svg;
 }
 
 // ---------- Roster ----------

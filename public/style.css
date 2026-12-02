@@ -262,6 +262,15 @@ body {
 .succes { margin: 8px 0 0; text-align: center; color: #7FE0A8; }
 .maj { margin: 4px 0 0; text-align: center; font-size: 13px; color: #8FA6C6; }
 
+/* Progression du CP */
+.progression { max-width: 720px; margin: 28px auto 0; padding-top: 20px; border-top: 1px solid rgba(180, 204, 235, 0.15); }
+.graphique svg { width: 100%; height: auto; display: block; }
+.g-grille { stroke: rgba(180, 204, 235, 0.12); stroke-width: 1; }
+.g-texte { fill: #8FA6C6; font: 12px 'Inter', system-ui, sans-serif; }
+.g-ligne { fill: none; stroke: #F2D27E; stroke-width: 2.5; stroke-linejoin: round; }
+.g-aire { fill: rgba(242, 210, 126, 0.08); stroke: none; }
+.g-point { fill: #0A1630; stroke: #F2D27E; stroke-width: 2; }
+
 /* Roster */
 .panneau {
   width: 100%;
