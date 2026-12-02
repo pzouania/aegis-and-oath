@@ -81,6 +81,7 @@ let membreDeGuilde = false;
 let monRole = null;                   // 'chef', 'officier' ou 'membre'
 
 let membresRoster = [];
+let nomGuilde = '';
 let tri = { colonne: 'classe', sens: 1 }; // par classe, puis par CP
 
 let utilisateurId = null; // identifiant du compte du site
@@ -89,19 +90,22 @@ let profilId = null;      // identifiant du profil (lié à Discord)
 remplirArmes();
 
 // ---------- Onglets ----------
-const ONGLETS = ['perso', 'evenements', 'roster', 'reglages'];
+const ONGLETS = ['perso', 'evenements', 'roster', 'stats', 'reglages'];
 const boutonsOnglets = [...document.querySelectorAll('[role="tab"]')];
 const ongletsVisibles = () => ONGLETS.filter((n) => !document.getElementById('tab-' + n).hidden);
 
 function ouvrirOnglet(nom, focus = false) {
   if (!ongletsVisibles().includes(nom)) nom = 'perso';
   if (nom === 'reglages') chargerReglages();
+  if (nom === 'stats') afficherStatistiques();
   for (const bouton of boutonsOnglets) {
     const actif = bouton.dataset.onglet === nom;
     bouton.setAttribute('aria-selected', String(actif));
     bouton.tabIndex = actif ? 0 : -1;
     document.getElementById('onglet-' + bouton.dataset.onglet).hidden = !actif;
     if (actif && focus) bouton.focus();
+    // Sur téléphone, la barre d'onglets défile : on garde l'onglet actif visible
+    if (actif) bouton.parentElement.scrollLeft = Math.max(0, bouton.offsetLeft - 12);
   }
   if (location.hash !== '#' + nom) history.replaceState(null, '', '#' + nom);
 }
@@ -146,7 +150,7 @@ for (const bouton of document.querySelectorAll('[data-tri]')) {
     if (tri.colonne === colonne) {
       tri.sens = -tri.sens;
     } else {
-      tri = { colonne, sens: ['pseudo', 'role', 'classe'].includes(colonne) ? 1 : -1 };
+      tri = { colonne, sens: ['pseudo', 'role', 'classe'].includes(colonne) ? 1 : -1 }; // CP, présence, date : du plus grand au plus petit
     }
     afficherRoster();
   });
@@ -428,6 +432,7 @@ function graphiqueEscalier(points, libelle) {
 
   // Points (sauf le prolongement jusqu'à aujourd'hui), avec infobulle
   points.slice(0, -1).forEach((p, i) => {
+    if (i > 0 && p.cp === points[i - 1].cp) return; // un point seulement quand la valeur change
     const c = ajouter('circle', { cx: X(p.date), cy: Y(p.cp), r: 4, class: 'g-point' });
     const titre = document.createElementNS(ns, 'title');
     titre.textContent = `${date(p.date)} : ${formaterNombre(p.cp)} CP`;
@@ -442,7 +447,7 @@ function graphiqueEscalier(points, libelle) {
 async function chargerRoster() {
   const { data, error } = await supabase
     .from('membres')
-    .select('role, profil_id, guildes(nom), profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, classe, cp, updated_at))');
+    .select('role, profil_id, joined_at, guildes(nom), profiles(pseudo_discord, personnages(pseudo_jeu, arme_1, arme_2, classe, cp, updated_at))');
 
   if (error) {
     afficherErreur('Impossible de charger le roster : ' + error.message);
@@ -453,6 +458,8 @@ async function chargerRoster() {
     // Pas de guilde : messages d'aide dans les onglets Roster et Événements
     rosterVide.hidden = false;
     rosterContenu.hidden = true;
+    document.getElementById('stats-vide').hidden = false;
+    document.getElementById('stats-contenu').hidden = true;
     membreDeGuilde = false;
     evenementsSansGuilde.hidden = false;
     evenementsVide.hidden = true;
@@ -471,6 +478,7 @@ async function chargerRoster() {
     const perso = premier(profil?.personnages);
     return {
       profilId: m.profil_id,
+      arrivee: m.joined_at ? new Date(m.joined_at).getTime() : 0,
       role: m.role,
       pseudo: perso?.pseudo_jeu ?? profil?.pseudo_discord ?? '?',
       discord: profil?.pseudo_discord ?? '',
@@ -492,8 +500,13 @@ async function chargerRoster() {
       membresRoster.filter((m) => m.classe === classe).length;
   }
 
+  nomGuilde = premier(data[0].guildes)?.nom ?? 'Ma guilde';
+  await chargerDonneesStats();
+  for (const m of membresRoster) m.presence = tauxPresence(m, 30).taux;
   afficherRoster();
   membreDeGuilde = true;
+  document.getElementById('stats-vide').hidden = true;
+  if (!document.getElementById('onglet-stats').hidden) afficherStatistiques();
   monRole = data.find((m) => m.profil_id === profilId)?.role ?? null;
   // Boutons réservés : création d'événements (chef, officiers) et réglages (chef)
   document.getElementById('btn-creer-evenement').hidden = !(monRole === 'chef' || monRole === 'officier');
@@ -533,6 +546,9 @@ function afficherRoster() {
     const tdCp = cellule(formaterNombre(m.cp));
     tdCp.className = 'cp';
 
+    const tdPresence = cellule(m.presence === null || m.presence === undefined ? '—' : `${m.presence} %`);
+    tdPresence.className = 'presence ' + classePresence(m.presence);
+
     const tdRole = document.createElement('td');
     tdRole.append(badge(NOMS_ROLES[m.role] ?? m.role, 'badge-' + m.role));
 
@@ -540,7 +556,7 @@ function afficherRoster() {
       m.maj ? new Date(m.maj).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : '—'
     );
 
-    tr.append(tdPseudo, tdClasse, tdArmes, tdCp, tdRole, tdMaj);
+    tr.append(tdPseudo, tdClasse, tdArmes, tdCp, tdPresence, tdRole, tdMaj);
     rosterLignes.append(tr);
   }
   rosterAucun.hidden = lignes.length > 0;
@@ -561,10 +577,180 @@ function comparer(a, b) {
     case 'pseudo': resultat = a.pseudo.localeCompare(b.pseudo, 'fr'); break;
     case 'classe': resultat = (ORDRE_CLASSES[a.classe] ?? 9) - (ORDRE_CLASSES[b.classe] ?? 9); break;
     case 'role': resultat = ORDRE_ROLES[a.role] - ORDRE_ROLES[b.role]; break;
+    case 'presence': resultat = (a.presence ?? -1) - (b.presence ?? -1); break;
     case 'maj': resultat = new Date(a.maj ?? 0) - new Date(b.maj ?? 0); break;
     default: resultat = a.cp - b.cp;
   }
   return resultat * tri.sens || b.cp - a.cp; // à égalité : CP décroissant
+}
+
+// ---------- Statistiques ----------
+
+let donneesStats = { evenements: [], historique: [] };
+let periodeStats = 30;
+
+for (const bouton of document.querySelectorAll('[data-periode-stats]')) {
+  bouton.addEventListener('click', () => {
+    periodeStats = Number(bouton.dataset.periodeStats);
+    for (const b of document.querySelectorAll('[data-periode-stats]')) b.setAttribute('aria-pressed', String(b === bouton));
+    afficherStatistiques();
+  });
+}
+
+// Événements passés de l'année (avec présences et inscriptions) et historique CP de la guilde
+async function chargerDonneesStats() {
+  const maintenant = new Date();
+  const [ev, hist] = await Promise.all([
+    supabase
+      .from('evenements')
+      .select('id, type, debut, presences_pointees, presences(profil_id, venu), inscriptions(profil_id, statut)')
+      .eq('annule', false)
+      .lte('debut', maintenant.toISOString())
+      .gte('debut', new Date(maintenant.getTime() - 365 * 86400000).toISOString())
+      .order('debut', { ascending: true }),
+    supabase.from('historique_cp').select('profil_id, cp, enregistre_le').order('enregistre_le', { ascending: true })
+  ]);
+  // Tables pas encore installées : statistiques vides plutôt qu'une erreur
+  donneesStats = {
+    evenements: ev.error ? [] : ev.data,
+    historique: hist.error ? [] : hist.data.map((h) => ({ profilId: h.profil_id, cp: h.cp, date: new Date(h.enregistre_le).getTime() }))
+  };
+}
+
+// Présence d'un membre sur N jours : événements pointés depuis son arrivée dans la guilde
+function tauxPresence(membre, jours) {
+  const debut = Math.max(Date.now() - jours * 86400000, membre.arrivee ?? 0);
+  const pointes = donneesStats.evenements.filter((e) => e.presences_pointees && new Date(e.debut).getTime() >= debut);
+  let venus = 0;
+  let absentsInscrits = 0;
+  for (const e of pointes) {
+    const venu = (e.presences ?? []).some((p) => p.profil_id === membre.profilId && p.venu);
+    if (venu) venus++;
+    const inscrit = (e.inscriptions ?? []).find((i) => i.profil_id === membre.profilId);
+    if (!venu && inscrit && ['present', 'retard'].includes(inscrit.statut)) absentsInscrits++;
+  }
+  return { venus, total: pointes.length, absentsInscrits, taux: pointes.length ? Math.round((venus / pointes.length) * 100) : null };
+}
+
+function classePresence(taux) {
+  if (taux === null || taux === undefined) return '';
+  return taux >= 75 ? 'presence-haute' : taux >= 40 ? 'presence-moyenne' : 'presence-basse';
+}
+
+function afficherStatistiques() {
+  if (!membreDeGuilde) return;
+  document.getElementById('stats-contenu').hidden = false;
+  document.getElementById('stats-guilde').textContent = nomGuilde;
+
+  const maintenant = Date.now();
+  const debut = maintenant - periodeStats * 86400000;
+  const evenements = donneesStats.evenements.filter((e) => new Date(e.debut).getTime() >= debut);
+  const pointes = evenements.filter((e) => e.presences_pointees);
+  const participationMoyenne = pointes.length
+    ? Math.round(pointes.reduce((n, e) => n + (e.presences ?? []).filter((p) => p.venu).length, 0) / pointes.length)
+    : null;
+
+  // CP moyen de la guilde, jour par jour (membres actuels, avec leur dernier CP connu ce jour-là)
+  const membresIds = new Set(membresRoster.map((m) => m.profilId));
+  const parMembre = new Map();
+  for (const h of donneesStats.historique) {
+    if (!membresIds.has(h.profilId)) continue;
+    if (!parMembre.has(h.profilId)) parMembre.set(h.profilId, []);
+    parMembre.get(h.profilId).push(h);
+  }
+  const premierJour = Math.max(debut, Math.min(...donneesStats.historique.map((h) => h.date), maintenant));
+  const points = [];
+  for (let t = premierJour; t <= maintenant + 1; t += 86400000) {
+    const fin = Math.min(t + 86400000, maintenant);
+    const valeurs = [];
+    for (const liste of parMembre.values()) {
+      const derniere = liste.filter((h) => h.date <= fin).at(-1);
+      if (derniere) valeurs.push(derniere.cp);
+    }
+    if (valeurs.length) points.push({ cp: Math.round(valeurs.reduce((a, b) => a + b, 0) / valeurs.length), date: fin });
+  }
+  const cpMoyen = points.at(-1)?.cp ?? 0;
+  const ecartCp = points.length ? cpMoyen - points[0].cp : 0;
+
+  // Chiffres clés
+  const chiffres = document.getElementById('stats-chiffres');
+  chiffres.replaceChildren();
+  for (const [valeur, libelle] of [
+    [String(evenements.length), 'Événements'],
+    [String(pointes.length), 'Présences pointées'],
+    [participationMoyenne === null ? '—' : String(participationMoyenne), 'Présents en moyenne'],
+    [formaterNombre(cpMoyen), 'CP moyen'],
+    [(ecartCp > 0 ? '+' : ecartCp < 0 ? '−' : '') + formaterNombre(Math.abs(ecartCp)), 'CP moyen sur la période']
+  ]) {
+    const stat = element('div', 'stat');
+    stat.append(element('span', 'stat-valeur', valeur), element('span', 'stat-label', libelle));
+    chiffres.append(stat);
+  }
+
+  // Courbe du CP moyen
+  const zoneGraphique = document.getElementById('stats-graphique');
+  if (points.length >= 1) {
+    zoneGraphique.replaceChildren(graphiqueEscalier(points.length === 1 ? [points[0], { ...points[0], date: maintenant }] : points, 'CP moyen de la guilde'));
+  } else {
+    zoneGraphique.replaceChildren(element('p', 'absents', "Pas encore d'historique de CP."));
+  }
+
+  // Événements par type
+  const types = document.getElementById('stats-types');
+  types.replaceChildren();
+  const parType = Object.keys(ICONES_EVENEMENT).map((t) => [t, evenements.filter((e) => e.type === t).length]).filter(([, n]) => n);
+  const maxType = Math.max(1, ...parType.map(([, n]) => n));
+  for (const [type, n] of parType) {
+    const ligne = element('div', 'barre-ligne');
+    ligne.append(element('span', 'barre-libelle', `${ICONES_EVENEMENT[type]} ${type}`));
+    const piste = element('span', 'barre-piste');
+    const barre = element('span', 'barre-remplie');
+    barre.style.width = `${(n / maxType) * 100}%`;
+    piste.append(barre);
+    ligne.append(piste, element('span', 'barre-valeur', String(n)));
+    types.append(ligne);
+  }
+  if (!parType.length) types.append(element('p', 'absents', 'Aucun événement sur la période.'));
+
+  // Assiduité
+  const lignes = membresRoster
+    .map((m) => ({ m, ...tauxPresence(m, periodeStats) }))
+    .sort((a, b) => (b.taux ?? -1) - (a.taux ?? -1) || b.venus - a.venus || a.m.pseudo.localeCompare(b.m.pseudo, 'fr'));
+
+  const podium = document.getElementById('stats-podium');
+  podium.replaceChildren();
+  const medailles = ['🥇', '🥈', '🥉', '4.', '5.'];
+  lignes.filter((l) => l.total > 0 && l.venus > 0).slice(0, 5).forEach((l, i) => {
+    const li = element('li');
+    li.append(element('span', 'podium-rang', medailles[i]), element('strong', '', l.m.pseudo),
+      element('span', 'podium-taux ' + classePresence(l.taux), `${l.taux} % (${l.venus}/${l.total})`));
+    podium.append(li);
+  });
+  if (!podium.children.length) podium.append(element('li', 'absents', 'Aucune présence pointée sur la période.'));
+
+  const corps = document.getElementById('stats-assiduite');
+  corps.replaceChildren();
+  for (const l of lignes) {
+    const tr = document.createElement('tr');
+    const tdNom = cellule(l.m.pseudo);
+    const tdClasse = document.createElement('td');
+    tdClasse.append(badge(l.m.classe || 'À définir', 'classe-' + (l.m.classe ? l.m.classe.toLowerCase() : 'aucune')));
+    const tdVenu = cellule(l.total ? `${l.venus}/${l.total}` : '—');
+    const tdTaux = document.createElement('td');
+    if (l.taux === null) {
+      tdTaux.textContent = '—';
+    } else {
+      const jauge = element('span', 'jauge');
+      const rempli = element('span', 'jauge-rempli ' + classePresence(l.taux));
+      rempli.style.width = `${l.taux}%`;
+      jauge.append(rempli);
+      tdTaux.append(jauge, element('span', 'jauge-texte ' + classePresence(l.taux), `${l.taux} %`));
+    }
+    const tdAbsent = cellule(l.total ? String(l.absentsInscrits) : '—');
+    if (l.absentsInscrits > 0) tdAbsent.className = 'presence-basse';
+    tr.append(tdNom, tdClasse, tdVenu, tdTaux, tdAbsent);
+    corps.append(tr);
+  }
 }
 
 // ---------- Événements ----------

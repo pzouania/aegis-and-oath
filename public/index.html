@@ -36,6 +36,7 @@
       <button class="onglet" type="button" role="tab" id="tab-perso" aria-controls="onglet-perso" data-onglet="perso">🛡️ Personnage</button>
       <button class="onglet" type="button" role="tab" id="tab-evenements" aria-controls="onglet-evenements" data-onglet="evenements">📅 Événements</button>
       <button class="onglet" type="button" role="tab" id="tab-roster" aria-controls="onglet-roster" data-onglet="roster">🏰 Roster</button>
+      <button class="onglet" type="button" role="tab" id="tab-stats" aria-controls="onglet-stats" data-onglet="stats">📊 Stats</button>
       <button class="onglet" type="button" role="tab" id="tab-reglages" aria-controls="onglet-reglages" data-onglet="reglages" hidden>⚙️ Réglages</button>
     </nav>
 
@@ -169,6 +170,7 @@
                 <th scope="col" aria-sort="ascending"><button type="button" data-tri="classe">Classe</button></th>
                 <th scope="col">Armes</th>
                 <th scope="col" aria-sort="none"><button type="button" data-tri="cp">CP</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-tri="presence">Présence 30 j</button></th>
                 <th scope="col" aria-sort="none"><button type="button" data-tri="role">Rôle</button></th>
                 <th scope="col" aria-sort="none"><button type="button" data-tri="maj">Mis à jour</button></th>
               </tr>
@@ -179,6 +181,57 @@
         <p id="roster-aucun" class="maj" hidden>Aucun membre ne correspond aux filtres.</p>
       </div>
     </section>
+    <!-- Onglet : Statistiques -->
+    <section id="onglet-stats" class="panneau" role="tabpanel" aria-labelledby="tab-stats" tabindex="0" hidden>
+      <p id="stats-vide" class="roster-vide" hidden>
+        Tu ne fais partie d'aucune guilde pour l'instant.<br>
+        Sur le serveur Discord de ta guilde, tape <code>/guilde rejoindre</code>.
+      </p>
+      <div id="stats-contenu" hidden>
+        <div class="evenements-entete">
+          <h2 class="sous-titre">📊 Statistiques — <span id="stats-guilde"></span></h2>
+          <div class="bascule" role="group" aria-label="Période">
+            <button type="button" class="bascule-bouton" data-periode-stats="30" aria-pressed="true">30 j</button>
+            <button type="button" class="bascule-bouton" data-periode-stats="90" aria-pressed="false">90 j</button>
+            <button type="button" class="bascule-bouton" data-periode-stats="365" aria-pressed="false">1 an</button>
+          </div>
+        </div>
+
+        <div class="stats" id="stats-chiffres"></div>
+
+        <h3 class="jour-titre">CP moyen de la guilde</h3>
+        <div id="stats-graphique" class="graphique"></div>
+
+        <div class="stats-colonnes">
+          <div>
+            <h3 class="jour-titre">Événements par type</h3>
+            <div id="stats-types" class="barres"></div>
+          </div>
+          <div>
+            <h3 class="jour-titre">🏅 Les plus assidus</h3>
+            <ol id="stats-podium" class="podium"></ol>
+          </div>
+        </div>
+
+        <h3 class="jour-titre">Assiduité des membres</h3>
+        <p class="aide">Événements pointés depuis l'arrivée du membre dans la guilde. « Absent inscrit » : inscrit présent ou en retard, mais pas venu.</p>
+        <div class="tableau-conteneur">
+          <table class="tableau">
+            <thead>
+              <tr>
+                <th scope="col">Membre</th>
+                <th scope="col">Classe</th>
+                <th scope="col">Venu</th>
+                <th scope="col">Taux de présence</th>
+                <th scope="col">Absent inscrit</th>
+              </tr>
+            </thead>
+            <tbody id="stats-assiduite"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- Onglet : Réglages (chef) -->
     <section id="onglet-reglages" class="panneau" role="tabpanel" aria-labelledby="tab-reglages" tabindex="0" hidden>
       <form id="form-reglages" class="formulaire reglages" novalidate>
