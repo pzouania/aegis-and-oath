@@ -159,6 +159,13 @@ const COMMANDES = [
         type: 1, name: 'retrograder', description: 'Repasse un officier simple membre (chef)',
         options: [{ type: 6, name: 'membre', description: "L'officier à rétrograder", required: true }]
       },
+      {
+        type: 1, name: 'config', description: 'Réglages de la guilde (chef, admins)',
+        options: [
+          { type: 7, name: 'salon_teamsheet', description: 'Salon où publier les teamsheets', required: false, channel_types: [0, 5] },
+          { type: 5, name: 'retirer_salon_teamsheet', description: "Publier à nouveau les teamsheets sous l'annonce", required: false }
+        ]
+      },
       { type: 1, name: 'quitter', description: 'Quitte ta guilde' },
       { type: 1, name: 'info', description: 'Affiche les infos de la guilde du serveur' }
     ]
@@ -513,6 +520,9 @@ async function commandeGuilde(interaction, env) {
   if (sous?.name === 'promouvoir' || sous?.name === 'retrograder') {
     return changerRole(interaction, env, sous, guilde, profil);
   }
+  if (sous?.name === 'config') {
+    return configGuilde(interaction, env, sous, guilde, profil);
+  }
 
   if (!profil?.personnage) {
     return reponse("Inscris-toi d'abord avec `/inscription`.", true);
@@ -642,6 +652,46 @@ async function gererMembre(interaction, env, sous, guilde, profil) {
       allowed_mentions: { parse: [] }
     }
   };
+}
+
+// /guilde config [salon_teamsheet] [retirer_salon_teamsheet]
+async function configGuilde(interaction, env, sous, guilde, profil) {
+  if (!guilde) return reponse("Ce serveur n'a pas encore de guilde.", true);
+  const estChef = profil?.membre?.guilde_id === guilde.id && profil.membre.role === 'chef';
+  const permissions = BigInt(interaction.member?.permissions ?? '0');
+  if (!estChef && (permissions & (PERM_ADMIN | PERM_GERER_SERVEUR)) === 0n) {
+    return reponse('Seuls le chef et les administrateurs du serveur peuvent modifier les réglages.', true);
+  }
+
+  const salon = sous.options?.find((o) => o.name === 'salon_teamsheet')?.value;
+  const retirer = sous.options?.find((o) => o.name === 'retirer_salon_teamsheet')?.value === true;
+
+  if (salon) {
+    await supabase(env, `guildes?id=eq.${guilde.id}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ salon_teamsheet_id: salon })
+    });
+    return reponse(
+      `✅ Les teamsheets seront publiées dans <#${salon}>.\nVérifie que le bot peut y **voir le salon**, **envoyer des messages** et **intégrer des liens**.`,
+      true
+    );
+  }
+  if (retirer) {
+    await supabase(env, `guildes?id=eq.${guilde.id}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ salon_teamsheet_id: null })
+    });
+    return reponse("✅ Les teamsheets seront de nouveau publiées sous l'annonce de chaque événement.", true);
+  }
+
+  return reponse(
+    `⚙️ **Réglages de ${guilde.nom}**\n` +
+      `🧩 Salon des teamsheets : ${guilde.salon_teamsheet_id ? `<#${guilde.salon_teamsheet_id}>` : "sous l'annonce de chaque événement"}\n\n` +
+      'Pour changer : `/guilde config salon_teamsheet:#salon`',
+    true
+  );
 }
 
 // /guilde promouvoir membre | /guilde retrograder membre
@@ -1080,7 +1130,9 @@ async function apiTeamsheet(request, env) {
 
   if (corps.publier) {
     const publie = await publierTeamsheet(env, evenement.id, corps.mentionner === true);
-    if (!publie) return json({ ok: true, avertissement: "Teamsheet enregistrée, mais la publication sur Discord a échoué." });
+    if (!publie.ok) {
+      return json({ ok: true, avertissement: `⚠️ Teamsheet enregistrée, mais pas publiée sur Discord : ${publie.raison}.` });
+    }
   }
   return json({ ok: true });
 }
@@ -1163,10 +1215,19 @@ async function apiPresences(request, env) {
 async function publierTeamsheet(env, evenementId, mentionner = false) {
   const e = (await supabase(
     env,
-    `evenements?id=eq.${evenementId}&select=id,type,titre,debut,nb_groupes,noms_groupes,discord_channel_id,discord_message_id,teamsheet_message_id,` +
+    `evenements?id=eq.${evenementId}&select=id,type,titre,debut,nb_groupes,noms_groupes,discord_channel_id,discord_message_id,` +
+      'teamsheet_message_id,teamsheet_channel_id,guildes(discord_guild_id,salon_teamsheet_id),' +
       'inscriptions(statut,role,groupe,place,profiles(discord_id,personnages(pseudo_jeu,arme_1,arme_2,cp)))'
   ))[0];
-  if (!e?.discord_channel_id) return false;
+  if (!e?.discord_channel_id) return { ok: false, raison: "l'événement n'a pas de salon Discord" };
+
+  // Salon de publication : celui réglé avec /guilde config, sinon celui de l'annonce
+  const guilde = premier(e.guildes);
+  const salon = guilde?.salon_teamsheet_id || e.discord_channel_id;
+  const memeSalon = salon === e.discord_channel_id;
+  const lienAnnonce = e.discord_message_id && guilde?.discord_guild_id
+    ? `https://discord.com/channels/${guilde.discord_guild_id}/${e.discord_channel_id}/${e.discord_message_id}`
+    : null;
 
   const emojis = await emojisArmes(env);
   const joueurs = (e.inscriptions ?? []).map((i) => {
@@ -1212,7 +1273,8 @@ async function publierTeamsheet(env, evenementId, mentionner = false) {
     content: texte,
     embeds: [{
       title: `🧩 Teamsheet — ${e.titre}`,
-      description: `${ICONES_EVENEMENT[e.type] ?? '📌'} ${e.type} · <t:${t}:F>`,
+      description: `${ICONES_EVENEMENT[e.type] ?? '📌'} ${e.type} · <t:${t}:F>` +
+        (!memeSalon && lienAnnonce ? `\n🔗 [Voir l'annonce et les inscriptions](${lienAnnonce})` : ''),
       color: COULEUR_OR,
       fields: fields.slice(0, 25),
       footer: { text: 'Aegis and Oath · Teamsheet modifiable sur le site' }
@@ -1221,25 +1283,33 @@ async function publierTeamsheet(env, evenementId, mentionner = false) {
   };
 
   if (e.teamsheet_message_id) {
-    if (mentionner) {
-      // Discord ne notifie pas les mentions ajoutées en modifiant un message :
-      // on supprime l'ancienne teamsheet et on en poste une nouvelle
-      await discord(env, `/channels/${e.discord_channel_id}/messages/${e.teamsheet_message_id}`, 'DELETE');
+    const ancienSalon = e.teamsheet_channel_id || e.discord_channel_id;
+    if (!mentionner && ancienSalon === salon) {
+      const maj = await discord(env, `/channels/${salon}/messages/${e.teamsheet_message_id}`, 'PATCH', contenu);
+      if (maj.ok) return { ok: true };
     } else {
-      const maj = await discord(env, `/channels/${e.discord_channel_id}/messages/${e.teamsheet_message_id}`, 'PATCH', contenu);
-      if (maj.ok) return true;
+      // Mentions (Discord ne notifie pas une modification) ou changement de salon :
+      // on supprime l'ancienne teamsheet et on en poste une nouvelle
+      await discord(env, `/channels/${ancienSalon}/messages/${e.teamsheet_message_id}`, 'DELETE');
     }
   }
-  const r = await discord(env, `/channels/${e.discord_channel_id}/messages`, 'POST', {
+
+  const r = await discord(env, `/channels/${salon}/messages`, 'POST', {
     ...contenu,
-    message_reference: e.discord_message_id ? { message_id: e.discord_message_id, fail_if_not_exists: false } : undefined
+    // Réponse à l'annonce uniquement si on publie dans le même salon
+    message_reference: memeSalon && e.discord_message_id ? { message_id: e.discord_message_id, fail_if_not_exists: false } : undefined
   });
   if (!r.ok) {
     console.error('Publication teamsheet impossible', r.status, await r.text());
-    return false;
+    return {
+      ok: false,
+      raison: r.status === 403 || r.status === 404
+        ? "le bot n'a pas accès au salon des teamsheets (droits Voir le salon, Envoyer des messages, Intégrer des liens)"
+        : `erreur Discord ${r.status}`
+    };
   }
-  await modifierEvenement(env, e.id, { teamsheet_message_id: (await r.json()).id });
-  return true;
+  await modifierEvenement(env, e.id, { teamsheet_message_id: (await r.json()).id, teamsheet_channel_id: salon });
+  return { ok: true };
 }
 
 // Place un joueur en "present" pour un rôle, ou sur le banc si le rôle est complet
@@ -1796,7 +1866,10 @@ async function trouverProfil(env, discordId) {
 // La guilde liée à un serveur Discord (ou null)
 async function trouverGuildeServeur(env, serveurId) {
   if (!serveurId) return null;
-  const lignes = await supabase(env, `guildes?discord_guild_id=eq.${encodeURIComponent(serveurId)}&select=id,nom`);
+  const lignes = await supabase(
+    env,
+    `guildes?discord_guild_id=eq.${encodeURIComponent(serveurId)}&select=id,nom,discord_guild_id,salon_teamsheet_id`
+  );
   return lignes[0] ?? null;
 }
 
