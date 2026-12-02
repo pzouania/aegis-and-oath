@@ -406,6 +406,7 @@ async function commandeProfil(interaction, env) {
   const maj = Math.floor(new Date(perso.updated_at).getTime() / 1000);
   const armes = [perso.arme_1, perso.arme_2].filter(Boolean).join(' + ') || 'Non renseignées';
   const progression = await progressionCp(env, profil.id, perso.cp, 30);
+  const presence = await tauxPresenceBot(env, profil, 30);
 
   return {
     type: 4,
@@ -418,13 +419,37 @@ async function commandeProfil(interaction, env) {
           { name: 'Armes', value: armes, inline: true },
           { name: 'Combat Power', value: `**${formaterNombre(perso.cp)}**`, inline: true },
           { name: 'Mis à jour', value: `<t:${maj}:R>`, inline: true },
-          { name: 'Progression (30 jours)', value: progression, inline: true }
+          { name: 'Progression (30 jours)', value: progression, inline: true },
+          { name: 'Présence (30 jours)', value: presence, inline: true }
         ],
         footer: { text: `Discord : ${profil.pseudo_discord ?? 'inconnu'} · Aegis and Oath` }
       }],
       allowed_mentions: { parse: [] }
     }
   };
+}
+
+// Taux de présence sur les N derniers jours : événements pointés (depuis l'arrivée dans la guilde) où le joueur est venu
+async function tauxPresenceBot(env, profil, jours) {
+  if (!profil.membre) return '—';
+  try {
+    const debut = Math.max(Date.now() - jours * 86400000, new Date(profil.membre.joined_at ?? 0).getTime());
+    const evenements = await supabase(
+      env,
+      `evenements?guilde_id=eq.${profil.membre.guilde_id}&annule=is.false&presences_pointees=is.true` +
+        `&debut=gte.${new Date(debut).toISOString()}&debut=lte.${new Date().toISOString()}&select=id`
+    );
+    if (!evenements.length) return 'Aucun événement pointé';
+    const venus = await supabase(
+      env,
+      `presences?profil_id=eq.${profil.id}&venu=is.true&evenement_id=in.(${evenements.map((e) => e.id).join(',')})&select=evenement_id`
+    );
+    const taux = Math.round((venus.length / evenements.length) * 100);
+    const pastille = taux >= 75 ? '🟢' : taux >= 40 ? '🟠' : '🔴';
+    return `${pastille} ${taux} % (${venus.length}/${evenements.length})`;
+  } catch {
+    return '—'; // présences pas encore installées
+  }
 }
 
 // Écart de CP sur les N derniers jours, à partir de l'historique
@@ -2339,13 +2364,13 @@ async function trouverProfil(env, discordId) {
     env,
     `profiles?discord_id=eq.${encodeURIComponent(discordId)}` +
       '&select=id,pseudo_discord,personnages(pseudo_jeu,arme_1,arme_2,classe,cp,updated_at),' +
-      'membres(guilde_id,role,guildes(nom))'
+      'membres(guilde_id,role,joined_at,guildes(nom))'
   );
   const profil = lignes[0];
   if (!profil) return null;
   profil.personnage = premier(profil.personnages);
   const m = premier(profil.membres);
-  profil.membre = m ? { guilde_id: m.guilde_id, role: m.role, nom: m.guildes?.nom ?? 'ta guilde' } : null;
+  profil.membre = m ? { guilde_id: m.guilde_id, role: m.role, joined_at: m.joined_at, nom: m.guildes?.nom ?? 'ta guilde' } : null;
   return profil;
 }
 
