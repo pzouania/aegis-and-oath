@@ -405,6 +405,7 @@ async function commandeProfil(interaction, env) {
 
   const maj = Math.floor(new Date(perso.updated_at).getTime() / 1000);
   const armes = [perso.arme_1, perso.arme_2].filter(Boolean).join(' + ') || 'Non renseignées';
+  const progression = await progressionCp(env, profil.id, perso.cp, 30);
 
   return {
     type: 4,
@@ -416,13 +417,29 @@ async function commandeProfil(interaction, env) {
           { name: 'Classe', value: perso.classe ? `${ICONES_CLASSES[perso.classe]} ${perso.classe}` : 'À définir', inline: true },
           { name: 'Armes', value: armes, inline: true },
           { name: 'Combat Power', value: `**${formaterNombre(perso.cp)}**`, inline: true },
-          { name: 'Mis à jour', value: `<t:${maj}:R>`, inline: true }
+          { name: 'Mis à jour', value: `<t:${maj}:R>`, inline: true },
+          { name: 'Progression (30 jours)', value: progression, inline: true }
         ],
         footer: { text: `Discord : ${profil.pseudo_discord ?? 'inconnu'} · Aegis and Oath` }
       }],
       allowed_mentions: { parse: [] }
     }
   };
+}
+
+// Écart de CP sur les N derniers jours, à partir de l'historique
+async function progressionCp(env, profilId, cpActuel, jours) {
+  try {
+    const limite = new Date(Date.now() - jours * 86400000).toISOString();
+    // Dernière valeur connue avant la période, sinon la première de la période
+    const avant = await supabase(env, `historique_cp?profil_id=eq.${profilId}&enregistre_le=lte.${limite}&select=cp&order=enregistre_le.desc&limit=1`);
+    const depuis = avant[0] ?? (await supabase(env, `historique_cp?profil_id=eq.${profilId}&select=cp&order=enregistre_le.asc&limit=1`))[0];
+    if (!depuis) return '—';
+    const ecart = cpActuel - depuis.cp;
+    return ecart > 0 ? `📈 +${formaterNombre(ecart)}` : ecart < 0 ? `📉 -${formaterNombre(-ecart)}` : '➖ stable';
+  } catch {
+    return '—'; // historique pas encore installé
+  }
 }
 
 // /cp valeur
