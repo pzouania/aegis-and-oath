@@ -36,6 +36,7 @@
       <button class="onglet" type="button" role="tab" id="tab-perso" aria-controls="onglet-perso" data-onglet="perso">🛡️ Personnage</button>
       <button class="onglet" type="button" role="tab" id="tab-evenements" aria-controls="onglet-evenements" data-onglet="evenements">📅 Événements</button>
       <button class="onglet" type="button" role="tab" id="tab-roster" aria-controls="onglet-roster" data-onglet="roster">🏰 Roster</button>
+      <button class="onglet" type="button" role="tab" id="tab-reglages" aria-controls="onglet-reglages" data-onglet="reglages" hidden>⚙️ Réglages</button>
     </nav>
 
     <!-- Onglet : Mon personnage -->
@@ -80,6 +81,7 @@
     <section id="onglet-evenements" class="panneau" role="tabpanel" aria-labelledby="tab-evenements" tabindex="0" hidden>
       <div class="evenements-entete">
         <h2 class="sous-titre">Événements</h2>
+        <button type="button" id="btn-creer-evenement" class="btn-petit ts-principal" hidden>➕ Créer un événement</button>
         <div class="bascule" role="group" aria-label="Affichage">
           <button type="button" class="bascule-bouton" data-mode="calendrier" aria-pressed="true">📅 Calendrier</button>
           <button type="button" class="bascule-bouton" data-mode="liste" aria-pressed="false">📋 À venir</button>
@@ -163,6 +165,25 @@
         </div>
         <p id="roster-aucun" class="maj" hidden>Aucun membre ne correspond aux filtres.</p>
       </div>
+    </section>
+    <!-- Onglet : Réglages (chef) -->
+    <section id="onglet-reglages" class="panneau" role="tabpanel" aria-labelledby="tab-reglages" tabindex="0" hidden>
+      <form id="form-reglages" class="formulaire reglages" novalidate>
+        <h2 class="sous-titre">Réglages de la guilde</h2>
+
+        <label for="reglage-salon-evenements">Salon proposé par défaut pour les événements</label>
+        <select id="reglage-salon-evenements"></select>
+        <p class="aide">Pré-sélectionné quand un officier crée un événement depuis le site.</p>
+
+        <label for="reglage-salon-teamsheet">Salon des teamsheets</label>
+        <select id="reglage-salon-teamsheet"></select>
+        <p class="aide">Où le bot publie les teamsheets. Par défaut, en réponse à l'annonce de l'événement.</p>
+
+        <p class="aide">Le bot doit pouvoir voir ces salons, y envoyer des messages et intégrer des liens.</p>
+
+        <button id="btn-reglages" class="btn btn-or" type="submit">Enregistrer les réglages</button>
+        <p id="reglages-message" class="succes" role="status" hidden></p>
+      </form>
     </section>
   </div>
 

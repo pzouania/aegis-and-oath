@@ -89,11 +89,13 @@ let profilId = null;      // identifiant du profil (lié à Discord)
 remplirArmes();
 
 // ---------- Onglets ----------
-const ONGLETS = ['perso', 'evenements', 'roster'];
+const ONGLETS = ['perso', 'evenements', 'roster', 'reglages'];
 const boutonsOnglets = [...document.querySelectorAll('[role="tab"]')];
+const ongletsVisibles = () => ONGLETS.filter((n) => !document.getElementById('tab-' + n).hidden);
 
 function ouvrirOnglet(nom, focus = false) {
-  if (!ONGLETS.includes(nom)) nom = 'perso';
+  if (!ongletsVisibles().includes(nom)) nom = 'perso';
+  if (nom === 'reglages') chargerReglages();
   for (const bouton of boutonsOnglets) {
     const actif = bouton.dataset.onglet === nom;
     bouton.setAttribute('aria-selected', String(actif));
@@ -108,9 +110,10 @@ for (const bouton of boutonsOnglets) {
   bouton.addEventListener('click', () => ouvrirOnglet(bouton.dataset.onglet));
   // Navigation au clavier : flèches gauche / droite
   bouton.addEventListener('keydown', (event) => {
-    const i = ONGLETS.indexOf(bouton.dataset.onglet);
-    if (event.key === 'ArrowRight') ouvrirOnglet(ONGLETS[(i + 1) % ONGLETS.length], true);
-    if (event.key === 'ArrowLeft') ouvrirOnglet(ONGLETS[(i + ONGLETS.length - 1) % ONGLETS.length], true);
+    const visibles = ongletsVisibles();
+    const i = visibles.indexOf(bouton.dataset.onglet);
+    if (event.key === 'ArrowRight') ouvrirOnglet(visibles[(i + 1) % visibles.length], true);
+    if (event.key === 'ArrowLeft') ouvrirOnglet(visibles[(i + visibles.length - 1) % visibles.length], true);
   });
 }
 window.addEventListener('hashchange', () => ouvrirOnglet(location.hash.slice(1)));
@@ -373,6 +376,10 @@ async function chargerRoster() {
   afficherRoster();
   membreDeGuilde = true;
   monRole = data.find((m) => m.profil_id === profilId)?.role ?? null;
+  // Boutons réservés : création d'événements (chef, officiers) et réglages (chef)
+  document.getElementById('btn-creer-evenement').hidden = !(monRole === 'chef' || monRole === 'officier');
+  document.getElementById('tab-reglages').hidden = monRole !== 'chef';
+  ouvrirOnglet(location.hash.slice(1));
   await chargerEvenements();
 }
 
@@ -802,6 +809,188 @@ function fermerTeamsheet(recharger = true) {
   listeEvenements.hidden = false;
   document.querySelector('.evenements-entete').hidden = false;
   if (recharger) chargerEvenements();
+}
+
+// ---------- Appels au Worker (avec le jeton de connexion) ----------
+
+async function appelApi(chemin, methode = 'GET', corps) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const r = await fetch(chemin, {
+    method: methode,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token ?? ''}` },
+    body: corps ? JSON.stringify(corps) : undefined
+  });
+  const resultat = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(resultat.erreur ?? 'Erreur inconnue.');
+  return resultat;
+}
+
+// Remplit une liste déroulante avec les salons, regroupés par catégorie
+function remplirSalons(select, salons, valeur, optionVide) {
+  select.replaceChildren();
+  if (optionVide) select.append(new Option(optionVide, ''));
+  const parCategorie = new Map();
+  for (const c of salons) {
+    if (!parCategorie.has(c.categorie)) parCategorie.set(c.categorie, []);
+    parCategorie.get(c.categorie).push(c);
+  }
+  for (const [categorie, liste] of parCategorie) {
+    const groupe = document.createElement('optgroup');
+    groupe.label = categorie || 'Sans catégorie';
+    for (const c of liste) groupe.append(new Option(`# ${c.nom}`, c.id));
+    select.append(groupe);
+  }
+  select.value = valeur ?? '';
+}
+
+// ---------- Réglages (chef) ----------
+
+const formReglages = document.getElementById('form-reglages');
+const messageReglages = document.getElementById('reglages-message');
+
+async function chargerReglages() {
+  if (monRole !== 'chef') return;
+  messageReglages.hidden = true;
+  try {
+    const { salons, salon_evenements_id, salon_teamsheet_id } = await appelApi('/api/salons');
+    remplirSalons(document.getElementById('reglage-salon-evenements'), salons, salon_evenements_id, 'Aucun (à choisir à chaque fois)');
+    remplirSalons(document.getElementById('reglage-salon-teamsheet'), salons, salon_teamsheet_id, "Sous l'annonce de l'événement");
+  } catch (erreur) {
+    afficherErreur('Impossible de charger les salons : ' + erreur.message);
+  }
+}
+
+formReglages.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const bouton = document.getElementById('btn-reglages');
+  bouton.disabled = true;
+  try {
+    await appelApi('/api/reglages', 'POST', {
+      salon_evenements_id: document.getElementById('reglage-salon-evenements').value,
+      salon_teamsheet_id: document.getElementById('reglage-salon-teamsheet').value
+    });
+    messageReglages.textContent = '✅ Réglages enregistrés.';
+    messageReglages.className = 'succes';
+  } catch (erreur) {
+    messageReglages.textContent = '❌ ' + erreur.message;
+    messageReglages.className = 'erreur-evenement';
+  }
+  messageReglages.hidden = false;
+  bouton.disabled = false;
+});
+
+// ---------- Création d'un événement (chef, officiers) ----------
+
+document.getElementById('btn-creer-evenement').addEventListener('click', ouvrirCreation);
+
+async function ouvrirCreation() {
+  zoneCalendrier.hidden = true;
+  titreJour.hidden = true;
+  evenementsVide.hidden = true;
+  listeEvenements.hidden = true;
+  document.querySelector('.evenements-entete').hidden = true;
+  editeurTeamsheet.hidden = false;
+
+  const form = element('form', 'formulaire creation');
+  form.noValidate = true;
+  const entete = element('div', 'ts-entete');
+  const retour = element('button', 'btn-petit', '← Retour');
+  retour.type = 'button';
+  retour.addEventListener('click', () => fermerTeamsheet());
+  entete.append(retour, element('h3', 'evenement-titre', '➕ Nouvel événement'));
+  form.append(entete);
+
+  const champ = (libelle, id, type = 'text', attributs = {}) => {
+    const label = element('label', '', libelle);
+    label.htmlFor = id;
+    const input = document.createElement(type === 'textarea' ? 'textarea' : type === 'select' ? 'select' : 'input');
+    if (type !== 'textarea' && type !== 'select') input.type = type;
+    input.id = id;
+    Object.assign(input, attributs);
+    return [label, input];
+  };
+
+  const [lType, selType] = champ('Type', 'ev-type', 'select');
+  for (const t of ['Siège', 'Guerre de guilde', 'Boss', 'Donjon', 'Autre']) selType.append(new Option(`${ICONES_EVENEMENT[t]} ${t}`, t));
+  const [lTitre, inTitre] = champ('Titre', 'ev-titre', 'text', { maxLength: 80, placeholder: 'Siège de Stonegard', required: true });
+
+  const ligneDate = element('div', 'ligne');
+  const jour = jourSelectionne && jourSelectionne >= cleJour(new Date()) ? jourSelectionne : cleJour(new Date());
+  const [lDate, inDate] = champ('Date', 'ev-date', 'date', { value: jour, min: cleJour(new Date()), required: true });
+  const [lHeure, inHeure] = champ('Heure (heure de Paris)', 'ev-heure', 'time', { value: '21:00', required: true });
+  const blocDate = element('div'); blocDate.append(lDate, inDate);
+  const blocHeure = element('div'); blocHeure.append(lHeure, inHeure);
+  ligneDate.append(blocDate, blocHeure);
+
+  const [lSalon, selSalon] = champ('Salon Discord de l\'annonce', 'ev-salon', 'select');
+  selSalon.append(new Option('Chargement des salons…', ''));
+  const [lDesc, inDesc] = champ('Description (facultatif)', 'ev-description', 'textarea', { maxLength: 500, rows: 3, placeholder: 'Rendez-vous en vocal à 20h45' });
+  const [lCp, inCp] = champ('CP minimum conseillé (facultatif)', 'ev-cp', 'number', { min: 0, max: 100000, step: 1, inputMode: 'numeric' });
+
+  const ligneLimites = element('div', 'ligne-3');
+  const limites = {};
+  for (const [cle, libelle] of [['tanks', '🛡️ Tanks max'], ['heals', '💚 Heals max'], ['dps', '⚔️ DPS max']]) {
+    const [l, input] = champ(libelle, 'ev-' + cle, 'number', { min: 0, max: 100, step: 1, inputMode: 'numeric', placeholder: 'Illimité' });
+    limites[cle] = input;
+    const bloc = element('div'); bloc.append(l, input);
+    ligneLimites.append(bloc);
+  }
+
+  const bouton = element('button', 'btn btn-or', '📣 Créer et annoncer sur Discord');
+  bouton.type = 'submit';
+  const message = element('p', 'erreur-evenement');
+  message.hidden = true;
+  message.setAttribute('role', 'alert');
+
+  form.append(lType, selType, lTitre, inTitre, ligneDate, lSalon, selSalon, lDesc, inDesc, lCp, inCp,
+    element('p', 'aide', 'Limites par rôle (facultatif) : au-delà, les joueurs passent sur le bench.'), ligneLimites, bouton, message);
+  editeurTeamsheet.replaceChildren(form);
+  inTitre.focus();
+
+  try {
+    const { salons, salon_evenements_id } = await appelApi('/api/salons');
+    remplirSalons(selSalon, salons, salon_evenements_id, 'Choisir un salon…');
+  } catch (erreur) {
+    message.textContent = 'Impossible de charger les salons : ' + erreur.message;
+    message.hidden = false;
+  }
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    message.hidden = true;
+    if (inTitre.value.trim().length < 2) { message.textContent = 'Indique un titre (2 caractères minimum).'; message.hidden = false; return; }
+    if (!selSalon.value) { message.textContent = "Choisis le salon Discord de l'annonce."; message.hidden = false; return; }
+    if (!inDate.value || !inHeure.value) { message.textContent = 'Indique la date et l\'heure.'; message.hidden = false; return; }
+
+    bouton.disabled = true;
+    bouton.textContent = 'Création…';
+    try {
+      const resultat = await appelApi('/api/evenements', 'POST', {
+        type: selType.value,
+        titre: inTitre.value,
+        date: inDate.value,
+        heure: inHeure.value,
+        description: inDesc.value,
+        cp_min: inCp.value,
+        tanks: limites.tanks.value,
+        heals: limites.heals.value,
+        dps: limites.dps.value,
+        salon_id: selSalon.value
+      });
+      // Affiche le jour de l'événement créé dans le calendrier
+      const debut = new Date(resultat.debut);
+      modeEvenements = 'calendrier';
+      for (const b of boutonsMode) b.setAttribute('aria-pressed', String(b.dataset.mode === 'calendrier'));
+      moisAffiche = debutDuMois(debut);
+      jourSelectionne = cleJour(debut);
+      fermerTeamsheet();
+    } catch (erreur) {
+      message.textContent = erreur.message;
+      message.hidden = false;
+      bouton.disabled = false;
+      bouton.textContent = '📣 Créer et annoncer sur Discord';
+    }
+  });
 }
 
 // ---------- Pointage des présences ----------
