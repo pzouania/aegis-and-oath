@@ -16,7 +16,7 @@ Le QG de votre guilde sur Throne and Liberty : roster, classes, événements fa�
 | 📅 **Événements** | Calendrier mensuel ou liste à venir, inscription en un clic (synchronisée avec Discord), inscrits avec icônes de combos, teamsheet publiée. Staff : création d'événements avec choix du salon, éditeur de teamsheet, pointage des présences |
 | 🏰 **Roster** | Membres triables par classe, CP, rôle, date ; recherche ; filtre par classe ; compteurs Tanks / Heals / DPS. Staff : colonne présence 30 j |
 | 📊 **Stats** | Événements, présences pointées, taux de présence moyen et son évolution, courbe du taux par événement, événements par type, podium des plus assidus. Membres : leur assiduité ; staff : tableau complet |
-| ⚙️ **Réglages** | Chef : salon par défaut des événements, salon des teamsheets, rôle Shotcaller, salons vocaux QG / groupes 1 à 8 / Réserve |
+| ⚙️ **Réglages** | Chef : salon par défaut des événements, salon des teamsheets, rôle Shotcaller, salons vocaux QG / groupes 1 à 8 / Réserve, kit d'invitation des bots |
 
 ### Bot Discord
 
@@ -33,6 +33,7 @@ Le QG de votre guilde sur Throne and Liberty : roster, classes, événements fa�
 | `/guilde rejoindre` · `quitter` · `info` | Tous | Rejoindre, quitter, infos et composition |
 | `/guilde ajouter` · `exclure membre` | Staff, admins | Gestion des membres |
 | `/guilde promouvoir` · `retrograder membre` | Chef, admins | Nommer ou retirer un officier |
+| `/guilde bots` | Staff, admins | Kit d'invitation : les 11 bots en un message, serveur présélectionné, ✅/❌ selon leur présence |
 | `/guilde config [salon_evenements] [salon_teamsheet] [role_shotcaller] [salon_qg] [salon_reserve] [groupe salon_groupe]` | Chef, admins | Salons et rôle de la guilde |
 | `/event creer type titre date heure [description] [cp_min] [tanks] [heals] [dps] [relais_auto]` | Staff, admins | Crée un événement dans le salon |
 | `/event liste` | Tous | Prochains événements |
@@ -59,6 +60,7 @@ Le QG de votre guilde sur Throne and Liberty : roster, classes, événements fa�
 - **Démarrage manuel** avec `/relais demarrer` ou **automatique** pour les sièges et guerres de guilde : 15 min avant, arrêt 2 h après le début (case « Relais vocal automatique » par événement)
 - **Déplacement des joueurs** dans le vocal de leur groupe d'après la teamsheet (bouton 🔊 dans l'éditeur ou `/relais deplacer`) ; bench et joueurs non placés vont en Réserve
 - Délai ajouté par le programme : environ 50 ms (mesuré dans le journal à chaque prise de parole)
+- **Multiserveur (v2.5)** : les mêmes 10 bots et le même programme servent plusieurs serveurs Discord en même temps, avec un relais indépendant par guilde (Discord autorise un salon vocal par bot et par serveur)
 
 ### Qui voit quoi
 - **Simple membre** : de chacun des autres, seulement pseudo, classe, armes et CP ; ses propres présences, progression et assiduité ; la teamsheet une fois publiée
@@ -170,7 +172,9 @@ git clone https://github.com/pzouania/aegis-and-oath.git ~/aegis-and-oath
 cd ~/aegis-and-oath/voix && bash installer.sh
 ```
 
-**Fichier `.env`** (sur la machine uniquement, jamais sur GitHub) : `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (clé secrète dédiée `voix`), `DISCORD_SERVEUR_ID`, `TOKEN_QG`, `TOKEN_SPEAKER_1` à `8`, `TOKEN_SPEAKER_RESERVE`.
+**Fichier `.env`** (sur la machine uniquement, jamais sur GitHub) : `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (clé secrète dédiée `voix`), `TOKEN_QG`, `TOKEN_SPEAKER_1` à `8`, `TOKEN_SPEAKER_RESERVE`, et facultativement `DISCORD_SERVEUR_ID` (liste d'ID séparés par des virgules pour limiter les serveurs servis ; vide = tous).
+
+**Ajouter un serveur (v2.5)** : y inviter Aegis and Oath (`/guilde creer`), puis Aegis QG et les 9 Speakers avec `/guilde bots` ou la section 🤖 Bots des Réglages (Application ID dans `BOTS_VOCAUX` de `src/index.js`), régler le rôle Shotcaller et les salons vocaux (site ou `/guilde config`), puis lancer `npm test`. Le programme détecte la nouvelle guilde tout seul en moins de 5 secondes.
 
 | Commande (dans `~/aegis-and-oath/voix`) | Rôle |
 |---|---|
@@ -197,6 +201,7 @@ Conseil : régler la **région** de tous les salons vocaux sur *Rotterdam* (Modi
 - [x] **v0.5** : rappels, fermeture auto, teamsheets (site et Discord), présences, salons configurables, création d'événements sur le site
 - [x] **v1.0** : historique du CP, statistiques de présence, visibilité membre / staff
 - [x] **v2.0** : système shotcaller : relais vocal QG → groupes et Réserve, déplacement des joueurs selon la teamsheet, démarrage manuel et automatique (sièges, guerres de guilde)
+- [x] **v2.5** : relais vocal multiserveur (plusieurs guildes en simultané avec les mêmes bots), `/aide` et `/site`
 
 ---
 
