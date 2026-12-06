@@ -22,6 +22,8 @@ Le QG de votre guilde sur Throne and Liberty : roster, classes, événements fa�
 
 | Commande | Qui | Description |
 |---|---|---|
+| `/aide [rubrique] [publier]` | Tous (publier : staff) | Fiche des commandes par rubrique avec lien du site ; `publier` la poste dans le salon pour tous |
+| `/site` | Tous | Lien du site |
 | `/inscription pseudo arme1 arme2 classe cp` | Tous | Crée son personnage |
 | `/perso [pseudo] [arme1] [arme2] [classe] [cp]` | Tous | Modifie seulement les champs indiqués |
 | `/cp valeur` | Tous | Met à jour son CP |
