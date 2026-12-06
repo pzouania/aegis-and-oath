@@ -129,7 +129,9 @@ class Melangeur {
   constructor() {
     this.voix = new Map();  // userId -> { file: [pcm], demarre, fini, opus }
     this.sorties = [];
-    this.muettes = 0;
+    this.muettes = FIN_PAROLE;
+    this.debutRafale = 0;   // diagnostic : moment où la voix repart vers les salons
+    this.fileMax = 0;       // diagnostic : plus grande attente (en trames de 20 ms)
     this.encodeur = creerOpus();
     this.minuteur = null;
   }
@@ -143,6 +145,7 @@ class Melangeur {
       if (pcm?.length === OCTETS_TRAME) {
         v.file.push(pcm);
         if (v.file.length > 8) v.file.shift(); // limite le retard à ~160 ms
+        this.fileMax = Math.max(this.fileMax, v.file.length);
       }
     } catch { /* paquet abîmé : ignoré */ }
   }
@@ -165,6 +168,7 @@ class Melangeur {
       if (++this.muettes === FIN_PAROLE) for (const s of this.sorties) s.finir();
       return;
     }
+    if (this.muettes >= FIN_PAROLE) this.debutRafale = performance.now();
     this.muettes = 0;
     let pcm = actives[0];
     if (actives.length > 1) {
@@ -201,13 +205,14 @@ class Melangeur {
 // Une sortie = le lecteur audio d'un Speaker. Un flux par prise de parole,
 // pour que le bot n'apparaisse "en train de parler" que quand un shotcaller parle.
 class Sortie {
-  constructor(lecteur) { this.lecteur = lecteur; this.flux = null; }
+  constructor(lecteur) { this.lecteur = lecteur; this.flux = null; this.attenteMax = 0; }
   envoyer(paquet) {
     if (!this.flux) {
       this.flux = new Readable({ objectMode: true, read() {} });
       this.lecteur.play(createAudioResource(this.flux, { inputType: StreamType.Opus }));
     }
     if (this.flux.readableLength < 10) this.flux.push(paquet);
+    this.attenteMax = Math.max(this.attenteMax, this.flux.readableLength);
   }
   finir() {
     if (this.flux) { this.flux.push(null); this.flux = null; }
@@ -224,6 +229,8 @@ class Relais {
     this.connexions = []; // { nom, connexion, salonId, lecteur? }
     this.melangeur = null;
     this.roles = new Map(); // userId -> { ok, t }
+    this.noms = new Map();  // userId -> pseudo (journal)
+    this.debutLecture = 0;  // diagnostic : le Speaker 1 se met à jouer
     this.problemes = [];
   }
 
@@ -267,6 +274,7 @@ class Relais {
     try {
       const membre = await this.qg.serveur.members.fetch(userId);
       ok = !membre.user.bot && membre.roles.cache.has(this.config.role_shotcaller_id);
+      this.noms.set(userId, membre.displayName);
     } catch { ok = false; }
     this.roles.set(userId, { ok, t: Date.now() });
     return ok;
@@ -276,11 +284,31 @@ class Relais {
     const recepteur = connexion.receiver;
     recepteur.speaking.on('start', async (userId) => {
       if (recepteur.subscriptions.has(userId)) return;
+      const t0 = performance.now();
       if (!(await this.estShotcaller(userId))) return;
       if (recepteur.subscriptions.has(userId) || !this.melangeur) return;
+      const tRole = performance.now();
+      const st = { premier: 0, dernier: 0, n: 0, trouMax: 0 };
+      if (this.melangeur) { this.melangeur.fileMax = 0; for (const s of this.melangeur.sorties) s.attenteMax = 0; }
       const flux = recepteur.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: 500 } });
-      flux.on('data', (paquet) => this.melangeur?.ajouterPaquet(userId, paquet));
-      flux.on('end', () => this.melangeur?.finParole(userId));
+      flux.on('data', (paquet) => {
+        const t = performance.now();
+        if (!st.premier) st.premier = t; else st.trouMax = Math.max(st.trouMax, t - st.dernier);
+        st.dernier = t; st.n++;
+        this.melangeur?.ajouterPaquet(userId, paquet);
+      });
+      const fin = () => {
+        this.melangeur?.finParole(userId);
+        if (!st.n) return;
+        const m = this.melangeur;
+        const ms = (x) => (x > 0 ? `${Math.round(x - t0)} ms` : '?');
+        const duree = ((st.dernier - st.premier) / 1000).toFixed(1);
+        journal(`🗣️ ${this.noms.get(userId) ?? userId} : rôle vérifié ${ms(tRole)} · 1er paquet ${ms(st.premier)} · ` +
+          `envoi aux salons ${ms(m?.debutRafale >= t0 ? m.debutRafale : 0)} · Speaker 1 joue ${ms(this.debutLecture >= t0 ? this.debutLecture : 0)} | ` +
+          `${st.n} paquets en ${duree} s (${Math.round(st.n / Math.max(0.1, duree))}/s), plus grand trou ${Math.round(st.trouMax)} ms, ` +
+          `attente max ${m?.fileMax ?? 0}+${Math.max(0, ...(m?.sorties ?? []).map((s) => s.attenteMax))} trames`);
+      };
+      flux.once('end', fin);
       flux.on('error', () => this.melangeur?.finParole(userId));
     });
   }
@@ -301,6 +329,11 @@ class Relais {
         const connexion = await this.rejoindre(sp, salonId, `speaker-${sp.index}`, false);
         const lecteur = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Play, maxMissedFrames: 25 } });
         lecteur.on('error', (e) => journal(`⚠️ ${sp.nom} (lecture) : ${e.message}`));
+        if (!this.connexions.some((c) => !c.ecoute)) {
+          lecteur.on('stateChange', (avant, apres) => {
+            if (apres.status === 'playing' && avant.status !== 'playing') this.debutLecture = performance.now();
+          });
+        }
         connexion.subscribe(lecteur);
         this.melangeur.sorties.push(new Sortie(lecteur));
         this.connexions.push({ bot: sp, connexion, salonId, groupe: `speaker-${sp.index}`, lecteur });
