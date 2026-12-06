@@ -20,7 +20,9 @@ if [ ! -f .env ]; then
   echo "📝 Fichier .env créé : remplis-le avec  nano .env"
 fi
 
-sudo cp aegis-voix.service /etc/systemd/system/aegis-voix.service
+# Service adapté à l'utilisateur et au dossier actuels (ubuntu sur Oracle, aegis sur Azure…)
+sed -e "s#^User=.*#User=$(whoami)#" -e "s#^WorkingDirectory=.*#WorkingDirectory=$(pwd)#" -e "s#/usr/bin/node#$(command -v node)#" \
+  aegis-voix.service | sudo tee /etc/systemd/system/aegis-voix.service > /dev/null
 sudo systemctl daemon-reload
 sudo systemctl enable aegis-voix > /dev/null
 echo "✅ Installé. Étapes suivantes :"
