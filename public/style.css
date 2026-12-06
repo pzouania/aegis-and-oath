@@ -709,3 +709,12 @@ body {
 /* Case à cocher sur une ligne (relais vocal automatique) */
 .formulaire .ligne-coche, .ligne-coche { display: flex; align-items: center; gap: 0.6rem; margin: 0.9rem 0 0.4rem; cursor: pointer; font-weight: 500; }
 .ligne-coche input { width: 1.1rem; height: 1.1rem; accent-color: #F2D27E; flex: none; }
+
+/* Kit des bots (Réglages) */
+.kit-bots { margin-top: 1.5rem; }
+.liste-bots { list-style: none; padding: 0; margin: 0.8rem 0; display: grid; gap: 0.45rem; }
+.bot-ligne { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; padding: 0.55rem 0.8rem; border: 1px solid rgba(79, 163, 255, 0.35); border-radius: 10px; background: rgba(10, 26, 51, 0.5); }
+.bot-ligne.present { border-color: rgba(76, 217, 138, 0.45); }
+.bot-role { color: #8FA6C6; font-size: 0.9em; }
+.bot-etat { font-size: 0.9em; white-space: nowrap; }
+.btn-inviter { text-decoration: none; white-space: nowrap; }

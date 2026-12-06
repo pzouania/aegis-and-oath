@@ -1205,7 +1205,37 @@ async function chargerReglages() {
   } catch (erreur) {
     afficherErreur('Impossible de charger les salons : ' + erreur.message);
   }
+  chargerBots();
 }
+
+// Kit des bots : présence de chaque bot sur le serveur et lien d'invitation
+async function chargerBots() {
+  const liste = document.getElementById('liste-bots');
+  liste.replaceChildren(element('li', 'aide', 'Vérification des bots…'));
+  try {
+    const { bots } = await appelApi('/api/bots');
+    const presents = bots.filter((b) => b.present).length;
+    document.getElementById('titre-bots').textContent = `🤖 Bots · ${presents}/${bots.length}`;
+    liste.replaceChildren(...bots.map((b) => {
+      const li = element('li', 'bot-ligne' + (b.present ? ' present' : ''));
+      const texte = element('span', 'bot-nom');
+      texte.append(`${b.emoji} `, element('strong', '', b.nom), element('span', 'bot-role', ` · ${b.role}`));
+      li.append(texte);
+      if (b.present) li.append(element('span', 'bot-etat', '✅ Sur le serveur'));
+      else if (b.url) {
+        const lien = element('a', 'btn-petit btn-inviter', 'Inviter');
+        lien.href = b.url;
+        lien.target = '_blank';
+        lien.rel = 'noopener';
+        li.append(lien);
+      } else li.append(element('span', 'bot-etat', '⚪ ID non configuré'));
+      return li;
+    }));
+  } catch (erreur) {
+    liste.replaceChildren(element('li', 'erreur-evenement', 'Impossible de vérifier les bots : ' + erreur.message));
+  }
+}
+document.getElementById('btn-bots').addEventListener('click', chargerBots);
 
 formReglages.addEventListener('submit', async (event) => {
   event.preventDefault();
