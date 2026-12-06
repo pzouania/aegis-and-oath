@@ -212,7 +212,8 @@ const COMMANDES = [
         ]
       },
       { type: 1, name: 'quitter', description: 'Quitte ta guilde' },
-      { type: 1, name: 'info', description: 'Affiche les infos de la guilde du serveur' }
+      { type: 1, name: 'info', description: 'Affiche les infos de la guilde du serveur' },
+      { type: 1, name: 'bots', description: 'Kit d\'invitation : tous les bots Aegis and Oath en un message (chef, officiers, admins)' }
     ]
   },
   {
@@ -262,8 +263,9 @@ export default {
         return json({ erreur: `Erreur du serveur : ${erreur.message}`.slice(0, 500) }, 500);
       }
     }
-    if (url.pathname === '/api/salons' || url.pathname === '/api/reglages' || url.pathname === '/api/evenements' || url.pathname === '/api/deplacer') {
+    if (url.pathname === '/api/salons' || url.pathname === '/api/reglages' || url.pathname === '/api/evenements' || url.pathname === '/api/deplacer' || url.pathname === '/api/bots') {
       try {
+        if (url.pathname === '/api/bots' && request.method === 'GET') return await apiBots(request, env);
         if (url.pathname === '/api/deplacer' && request.method === 'POST') return await apiDeplacer(request, env);
         if (url.pathname === '/api/salons' && request.method === 'GET') return await apiSalons(request, env);
         if (url.pathname === '/api/reglages' && request.method === 'POST') return await apiReglages(request, env);
@@ -347,6 +349,7 @@ async function gererInteraction(request, env, ctx) {
       if ((interaction.data.custom_id ?? '').startsWith('ts:')) return json(await composantTeamsheet(interaction, env, ctx));
       if ((interaction.data.custom_id ?? '').startsWith('vc:')) return json(await composantDeplacement(interaction, env, ctx));
       if ((interaction.data.custom_id ?? '').startsWith('aide:')) return json(await composantAide(interaction, env));
+      if (interaction.data.custom_id === 'bots:maj') return json({ type: 7, data: await vueKitBots(env, interaction.guild_id) });
       return json(await clicBouton(interaction, env));
     } catch (erreur) {
       console.error(erreur);
@@ -668,6 +671,12 @@ async function commandeGuilde(interaction, env) {
   }
   if (sous?.name === 'config') {
     return configGuilde(interaction, env, sous, guilde, profil);
+  }
+  if (sous?.name === 'bots') {
+    if (guilde ? !estOrganisateur(interaction, profil, guilde) : !estAdminServeur(interaction)) {
+      return reponse('Réservé au chef, aux officiers et aux administrateurs du serveur.', true);
+    }
+    return { type: 4, data: { ...(await vueKitBots(env, serveurId)), flags: 64 } };
   }
 
   if (!profil?.personnage) {
@@ -2262,6 +2271,94 @@ function repartitionAutoServeur(etat) {
 }
 
 // =========================================================
+// KIT DES BOTS : un message (ou une section du site) pour inviter tous les bots d'un coup
+// =========================================================
+
+// Application ID des bots vocaux (publics, ce ne sont pas des secrets).
+// La variable Cloudflare BOTS_VOCAUX (10 ID séparés par des virgules, même ordre) les remplace si elle existe.
+const BOTS_VOCAUX = [
+  '1578907745007042684', // Aegis QG
+  '1578898260603445281', '1578898328043651105', '1578898408415035402', '1578898721066852422', // Speakers 1 à 4
+  '1578898937321095240', '1578899191957033195', '1578899642525945998', '1578899774818623690', // Speakers 5 à 8
+  '1578899921145168074'  // Speaker Réserve
+];
+// Voir les salons, Envoyer des messages, Intégrer des liens, Déplacer des membres
+const PERMS_BOT_PRINCIPAL = '16796672';
+
+function estAdminServeur(interaction) {
+  return (BigInt(interaction.member?.permissions ?? '0') & (PERM_ADMIN | PERM_GERER_SERVEUR)) !== 0n;
+}
+
+function kitBots(env) {
+  const ids = env.BOTS_VOCAUX ? String(env.BOTS_VOCAUX).split(',').map((x) => x.trim()) : BOTS_VOCAUX;
+  const noms = ['Aegis QG', ...Array.from({ length: 8 }, (_, i) => `Speaker ${i + 1}`), 'Speaker Réserve'];
+  return [
+    { nom: 'Aegis and Oath', role: 'bot principal', emoji: '🛡️', id: env.DISCORD_APP_ID, perms: PERMS_BOT_PRINCIPAL, scope: 'bot applications.commands' },
+    ...noms.map((nom, i) => ({
+      nom,
+      role: i === 0 ? 'écoute le QG' : 'rediffuse la voix',
+      emoji: i === 0 ? '🎙️' : '📢',
+      id: /^\d{17,20}$/.test(ids[i] ?? '') ? ids[i] : null,
+      perms: i === 0 ? '1049600' : '3146752',
+      scope: 'bot'
+    }))
+  ];
+}
+
+// Lien d'invitation avec le serveur présélectionné et verrouillé : il ne reste qu'à cliquer sur « Autoriser »
+function lienInvitation(bot, serveurId) {
+  return `https://discord.com/oauth2/authorize?client_id=${bot.id}&scope=${encodeURIComponent(bot.scope)}` +
+    `&permissions=${bot.perms}&integration_type=0&guild_id=${serveurId}&disable_guild_select=true`;
+}
+
+// Chaque bot est-il déjà sur le serveur ? (l'ID du compte bot = l'ID de son application)
+async function etatKitBots(env, serveurId) {
+  const kit = kitBots(env);
+  await Promise.all(kit.map(async (b) => {
+    if (!b.id) { b.present = null; return; }
+    const r = await discord(env, `/guilds/${serveurId}/members/${b.id}`, 'GET');
+    b.present = r.ok;
+  }));
+  return kit.map((b) => ({ ...b, url: b.id ? lienInvitation(b, serveurId) : null }));
+}
+
+async function vueKitBots(env, serveurId) {
+  const kit = await etatKitBots(env, serveurId);
+  const presents = kit.filter((b) => b.present).length;
+  const lignes = kit.map((b) => `${b.emoji} **${b.nom}** (${b.role}) : ` +
+    (b.present ? '✅ sur le serveur' : b.id ? '❌ à inviter' : '⚪ ID non configuré'));
+  const boutons = kit.filter((b) => b.id).map((b) => ({
+    type: 2, style: 5, label: b.present ? `✅ ${b.nom}` : b.nom, emoji: { name: b.emoji }, url: b.url, disabled: !!b.present
+  }));
+  boutons.push({ type: 2, style: 2, label: 'Actualiser', emoji: { name: '🔄' }, custom_id: 'bots:maj' });
+  const rangees = [];
+  for (let i = 0; i < boutons.length; i += 5) rangees.push({ type: 1, components: boutons.slice(i, i + 5) });
+  return {
+    embeds: [{
+      title: `🤖 Kit des bots Aegis and Oath · ${presents}/${kit.length}`,
+      description: [
+        presents === kit.length ? '🎉 **Tous les bots sont sur le serveur.**' : 'Clique sur chaque bouton : le serveur est déjà choisi, il ne reste qu\'à cliquer sur **Autoriser**. Puis 🔄 **Actualiser**.',
+        '',
+        ...lignes,
+        '',
+        'Ensuite : rôle Shotcaller et salons vocaux dans `/guilde config` ou l\'onglet ⚙️ Réglages du site.'
+      ].join('\n'),
+      color: COULEUR_OR
+    }],
+    components: rangees,
+    allowed_mentions: { parse: [] }
+  };
+}
+
+// GET /api/bots : état du kit pour la section Réglages du site
+async function apiBots(request, env) {
+  const { guilde, erreur } = await guildeDuResponsable(request, env, true);
+  if (erreur) return erreur;
+  const kit = await etatKitBots(env, guilde.discord_guild_id);
+  return json({ bots: kit.map(({ nom, role, emoji, present, url }) => ({ nom, role, emoji, present, url })) });
+}
+
+// =========================================================
 // AIDE : /site et /aide (fiche des commandes par rubrique)
 // =========================================================
 
@@ -2297,6 +2394,7 @@ const RUBRIQUES_AIDE = [
       '🔒 `/guilde ajouter membre` · `/guilde exclure membre`',
       '👑 `/guilde promouvoir membre` · `/guilde retrograder membre` : nommer ou retirer un officier',
       '👑 `/guilde config` : salons des événements et des teamsheets, rôle Shotcaller, vocaux QG, groupes et Réserve',
+      '🔒 `/guilde bots` : kit d\'invitation de tous les bots (bot principal, Aegis QG, Speakers)',
       '🛠️ `/guilde creer nom` : crée la guilde du serveur',
       '',
       'Les réglages existent aussi sur le site, onglet **⚙️ Réglages**.'
