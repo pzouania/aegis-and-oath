@@ -1287,6 +1287,18 @@ async function ouvrirCreation() {
     ligneLimites.append(bloc);
   }
 
+  // Relais vocal automatique : coché par défaut pour les sièges et guerres de guilde
+  const ligneRelais = element('label', 'ligne-coche');
+  const cocheRelais = document.createElement('input');
+  cocheRelais.type = 'checkbox';
+  cocheRelais.id = 'ev-relais';
+  ligneRelais.append(cocheRelais, element('span', '', '🎙️ Relais vocal automatique (15 min avant, arrêt 2 h après le début)'));
+  let relaisTouche = false;
+  const relaisParDefaut = () => { if (!relaisTouche) cocheRelais.checked = ['Siège', 'Guerre de guilde'].includes(selType.value); };
+  relaisParDefaut();
+  selType.addEventListener('change', relaisParDefaut);
+  cocheRelais.addEventListener('change', () => { relaisTouche = true; });
+
   const bouton = element('button', 'btn btn-or', '📣 Créer et annoncer sur Discord');
   bouton.type = 'submit';
   const message = element('p', 'erreur-evenement');
@@ -1294,7 +1306,7 @@ async function ouvrirCreation() {
   message.setAttribute('role', 'alert');
 
   form.append(lType, selType, lTitre, inTitre, ligneDate, lSalon, selSalon, lDesc, inDesc, lCp, inCp,
-    element('p', 'aide', 'Limites par rôle (facultatif) : au-delà, les joueurs passent sur le bench.'), ligneLimites, bouton, message);
+    element('p', 'aide', 'Limites par rôle (facultatif) : au-delà, les joueurs passent sur le bench.'), ligneLimites, ligneRelais, bouton, message);
   editeurTeamsheet.replaceChildren(form);
   inTitre.focus();
 
@@ -1326,6 +1338,7 @@ async function ouvrirCreation() {
         tanks: limites.tanks.value,
         heals: limites.heals.value,
         dps: limites.dps.value,
+        relais_auto: cocheRelais.checked,
         salon_id: selSalon.value
       });
       // Affiche le jour de l'événement créé dans le calendrier

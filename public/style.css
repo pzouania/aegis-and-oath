@@ -705,3 +705,7 @@ body {
 .stat-valeur.presence-haute { color: #7FE0A8; }
 .stat-valeur.presence-moyenne { color: #F6C26B; }
 .stat-valeur.presence-basse { color: #FFB3B3; }
+
+/* Case à cocher sur une ligne (relais vocal automatique) */
+.formulaire .ligne-coche, .ligne-coche { display: flex; align-items: center; gap: 0.6rem; margin: 0.9rem 0 0.4rem; cursor: pointer; font-weight: 500; }
+.ligne-coche input { width: 1.1rem; height: 1.1rem; accent-color: #F2D27E; flex: none; }
