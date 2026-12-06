@@ -1222,6 +1222,7 @@ async function chargerBots() {
       texte.append(`${b.emoji} `, element('strong', '', b.nom), element('span', 'bot-role', ` · ${b.role}`));
       li.append(texte);
       if (b.present) li.append(element('span', 'bot-etat', '✅ Sur le serveur'));
+      else if (b.inconnu) li.append(element('span', 'bot-etat', '⚠️ Vérification impossible'));
       else if (b.url) {
         const lien = element('a', 'btn-petit btn-inviter', 'Inviter');
         lien.href = b.url;
