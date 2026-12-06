@@ -329,7 +329,7 @@ async function gererInteraction(request, env, ctx) {
       if (nom === 'profil') return json(await commandeProfil(interaction, env));
       if (nom === 'perso') return json(await commandePerso(interaction, env));
       if (nom === 'cp') return json(await commandeCp(interaction, env));
-      if (nom === 'guilde') return json(await commandeGuilde(interaction, env));
+      if (nom === 'guilde') return json(await commandeGuilde(interaction, env, ctx));
       if (nom === 'roster') return json(await commandeRoster(interaction, env));
       if (nom === 'event') return json(await commandeEvent(interaction, env));
       if (nom === 'teamsheet') return json(await commandeTeamsheet(interaction, env));
@@ -349,7 +349,10 @@ async function gererInteraction(request, env, ctx) {
       if ((interaction.data.custom_id ?? '').startsWith('ts:')) return json(await composantTeamsheet(interaction, env, ctx));
       if ((interaction.data.custom_id ?? '').startsWith('vc:')) return json(await composantDeplacement(interaction, env, ctx));
       if ((interaction.data.custom_id ?? '').startsWith('aide:')) return json(await composantAide(interaction, env));
-      if (interaction.data.custom_id === 'bots:maj') return json({ type: 7, data: await vueKitBots(env, interaction.guild_id) });
+      if (interaction.data.custom_id === 'bots:maj') {
+        ctx.waitUntil(completerKitBots(interaction, env));
+        return json({ type: 6 });
+      }
       return json(await clicBouton(interaction, env));
     } catch (erreur) {
       console.error(erreur);
@@ -651,7 +654,7 @@ async function commandeInscription(interaction, env) {
 }
 
 // /guilde creer | rejoindre | quitter | info
-async function commandeGuilde(interaction, env) {
+async function commandeGuilde(interaction, env, ctx) {
   const sous = interaction.data.options?.[0];
   const serveurId = interaction.guild_id;
   const guilde = await trouverGuildeServeur(env, serveurId);
@@ -676,7 +679,9 @@ async function commandeGuilde(interaction, env) {
     if (guilde ? !estOrganisateur(interaction, profil, guilde) : !estAdminServeur(interaction)) {
       return reponse('Réservé au chef, aux officiers et aux administrateurs du serveur.', true);
     }
-    return { type: 4, data: { ...(await vueKitBots(env, serveurId)), flags: 64 } };
+    // vérification de 11 bots : réponse différée, puis le message est complété
+    ctx.waitUntil(completerKitBots(interaction, env));
+    return { type: 5, data: { flags: 64 } };
   }
 
   if (!profil?.personnage) {
@@ -2314,11 +2319,22 @@ function lienInvitation(bot, serveurId) {
 // Chaque bot est-il déjà sur le serveur ? (l'ID du compte bot = l'ID de son application)
 async function etatKitBots(env, serveurId) {
   const kit = kitBots(env);
-  await Promise.all(kit.map(async (b) => {
-    if (!b.id) { b.present = null; return; }
-    const r = await discord(env, `/guilds/${serveurId}/members/${b.id}`, 'GET');
-    b.present = r.ok;
-  }));
+  // Une requête à la fois : Discord limite le nombre de vérifications rapprochées (erreur 429)
+  for (const b of kit) {
+    if (!b.id) { b.present = null; continue; }
+    for (let essai = 0; essai < 3; essai++) {
+      const r = await discord(env, `/guilds/${serveurId}/members/${b.id}`, 'GET');
+      if (r.status === 429) {
+        const attente = Number((await r.json().catch(() => ({}))).retry_after ?? 1);
+        await new Promise((ok) => setTimeout(ok, Math.min(3, attente) * 1000 + 50));
+        continue;
+      }
+      b.present = r.ok ? true : r.status === 404 ? false : null;
+      b.inconnu = !r.ok && r.status !== 404;
+      break;
+    }
+    if (b.present === undefined) { b.present = null; b.inconnu = true; }
+  }
   return kit.map((b) => ({ ...b, url: b.id ? lienInvitation(b, serveurId) : null }));
 }
 
@@ -2326,7 +2342,7 @@ async function vueKitBots(env, serveurId) {
   const kit = await etatKitBots(env, serveurId);
   const presents = kit.filter((b) => b.present).length;
   const lignes = kit.map((b) => `${b.emoji} **${b.nom}** (${b.role}) : ` +
-    (b.present ? '✅ sur le serveur' : b.id ? '❌ à inviter' : '⚪ ID non configuré'));
+    (b.present ? '✅ sur le serveur' : b.inconnu ? '⚠️ vérification impossible, réessaie avec 🔄' : b.id ? '❌ à inviter' : '⚪ ID non configuré'));
   const boutons = kit.filter((b) => b.id).map((b) => ({
     type: 2, style: 5, label: b.present ? `✅ ${b.nom}` : b.nom, emoji: { name: b.emoji }, url: b.url, disabled: !!b.present
   }));
@@ -2350,12 +2366,26 @@ async function vueKitBots(env, serveurId) {
   };
 }
 
+async function completerKitBots(interaction, env) {
+  let contenu;
+  try {
+    contenu = await vueKitBots(env, interaction.guild_id);
+  } catch (e) {
+    contenu = { content: `⚠️ Vérification impossible : ${e.message}`, embeds: [], components: [] };
+  }
+  await fetch(`https://discord.com/api/v10/webhooks/${env.DISCORD_APP_ID}/${interaction.token}/messages/@original`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(contenu)
+  });
+}
+
 // GET /api/bots : état du kit pour la section Réglages du site
 async function apiBots(request, env) {
   const { guilde, erreur } = await guildeDuResponsable(request, env, true);
   if (erreur) return erreur;
   const kit = await etatKitBots(env, guilde.discord_guild_id);
-  return json({ bots: kit.map(({ nom, role, emoji, present, url }) => ({ nom, role, emoji, present, url })) });
+  return json({ bots: kit.map(({ nom, role, emoji, present, inconnu, url }) => ({ nom, role, emoji, present, inconnu: !!inconnu, url })) });
 }
 
 // =========================================================
