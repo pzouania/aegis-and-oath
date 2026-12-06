@@ -214,6 +214,25 @@ const COMMANDES = [
       { type: 1, name: 'quitter', description: 'Quitte ta guilde' },
       { type: 1, name: 'info', description: 'Affiche les infos de la guilde du serveur' }
     ]
+  },
+  {
+    name: 'site',
+    description: 'Lien du site Aegis and Oath',
+    type: 1,
+    contexts: [0]
+  },
+  {
+    name: 'aide',
+    description: 'Fiche explicative des commandes et lien du site',
+    type: 1,
+    contexts: [0],
+    options: [
+      { type: 3, name: 'rubrique', description: 'Rubrique à afficher', required: false, choices: [
+        { name: '🚀 Premiers pas', value: 'demarrer' }, { name: '🛡️ Personnage', value: 'perso' }, { name: '🏰 Guilde', value: 'guilde' },
+        { name: '📅 Événements', value: 'events' }, { name: '📋 Teamsheet', value: 'teamsheet' }, { name: '🎙️ Shotcall', value: 'shotcall' }
+      ] },
+      { type: 5, name: 'publier', description: 'Poster la fiche dans ce salon, visible par tous (chef, officiers)', required: false }
+    ]
   }
 ];
 
@@ -313,6 +332,8 @@ async function gererInteraction(request, env, ctx) {
       if (nom === 'event') return json(await commandeEvent(interaction, env));
       if (nom === 'teamsheet') return json(await commandeTeamsheet(interaction, env));
       if (nom === 'relais') return json(await commandeRelais(interaction, env, ctx));
+      if (nom === 'site') return json(commandeSite());
+      if (nom === 'aide') return json(await commandeAide(interaction, env));
       return json(reponse('Commande inconnue.', true));
     } catch (erreur) {
       console.error(erreur);
@@ -325,6 +346,7 @@ async function gererInteraction(request, env, ctx) {
     try {
       if ((interaction.data.custom_id ?? '').startsWith('ts:')) return json(await composantTeamsheet(interaction, env, ctx));
       if ((interaction.data.custom_id ?? '').startsWith('vc:')) return json(await composantDeplacement(interaction, env, ctx));
+      if ((interaction.data.custom_id ?? '').startsWith('aide:')) return json(await composantAide(interaction, env));
       return json(await clicBouton(interaction, env));
     } catch (erreur) {
       console.error(erreur);
@@ -2237,6 +2259,157 @@ function repartitionAutoServeur(etat) {
     for (let g = 0; g < etat.nb; g++) if (tailles[g] < 6 && (meilleur < 0 || tailles[g] < tailles[meilleur])) meilleur = g;
     if (meilleur >= 0) ajouter(j, meilleur);
   }
+}
+
+// =========================================================
+// AIDE : /site et /aide (fiche des commandes par rubrique)
+// =========================================================
+
+// 🔒 chef et officiers · 👑 chef · 🎙️ shotcallers et staff · 🛠️ administrateurs du serveur
+const RUBRIQUES_AIDE = [
+  {
+    id: 'demarrer', emoji: '🚀', nom: 'Premiers pas',
+    lignes: [
+      `**1.** Crée ton personnage : \`/inscription pseudo arme1 arme2 classe cp\``,
+      '**2.** Rejoins la guilde : `/guilde rejoindre`',
+      '**3.** Inscris-toi aux événements avec les boutons sous chaque annonce (Tank, Heal, DPS, Retard, Bench…)',
+      '**4.** Mets ton CP à jour après chaque progression : `/cp valeur`',
+      '',
+      `🌐 Sur le **site**, connecte-toi avec Discord pour gérer ton personnage, voir le calendrier, le roster et tes statistiques.`,
+      '',
+      'Choisis une rubrique dans le menu pour le détail des commandes.'
+    ]
+  },
+  {
+    id: 'perso', emoji: '🛡️', nom: 'Personnage',
+    lignes: [
+      '`/inscription pseudo arme1 arme2 classe cp` : crée ton personnage (Épée et bouclier = Tank obligatoirement)',
+      '`/perso [pseudo] [arme1] [arme2] [classe] [cp]` : modifie seulement les champs indiqués',
+      '`/cp valeur` : met à jour ton Combat Power (enregistré dans ta courbe de progression)',
+      '`/profil [membre]` : ta fiche ou celle d\'un membre',
+      '`/roster [classe]` : le roster de la guilde par classe'
+    ]
+  },
+  {
+    id: 'guilde', emoji: '🏰', nom: 'Guilde',
+    lignes: [
+      '`/guilde rejoindre` · `/guilde quitter` · `/guilde info`',
+      '🔒 `/guilde ajouter membre` · `/guilde exclure membre`',
+      '👑 `/guilde promouvoir membre` · `/guilde retrograder membre` : nommer ou retirer un officier',
+      '👑 `/guilde config` : salons des événements et des teamsheets, rôle Shotcaller, vocaux QG, groupes et Réserve',
+      '🛠️ `/guilde creer nom` : crée la guilde du serveur',
+      '',
+      'Les réglages existent aussi sur le site, onglet **⚙️ Réglages**.'
+    ]
+  },
+  {
+    id: 'events', emoji: '📅', nom: 'Événements',
+    lignes: [
+      '`/event liste` : prochains événements',
+      'Boutons sous l\'annonce : **Tank · Heal · DPS · Retard · Bench · Peut-être · Absent** (re-clique pour te désinscrire)',
+      'Rappels automatiques 1 h et 15 min avant, inscriptions closes 30 min avant',
+      '',
+      '🔒 `/event creer type titre date heure` : options `description`, `cp_min`, `tanks`, `heals`, `dps`, `relais_auto`',
+      '🔒 `/event fermer` · `/event annuler` · `/event ajouter membre` · `/event retirer membre`',
+      '',
+      'Sur le site : calendrier, inscription en un clic, création d\'événements (staff) et pointage des présences.'
+    ]
+  },
+  {
+    id: 'teamsheet', emoji: '📋', nom: 'Teamsheet',
+    lignes: [
+      '🔒 `/teamsheet evenement` : éditeur des groupes de 6 (menus, renommage, répartition automatique)',
+      '🔒 Publication de la teamsheet avec mention de chaque groupe, dans le salon des teamsheets',
+      '🔒 Bouton **🔊 Envoyer chacun dans son vocal** : déplace les joueurs dans le salon de leur groupe',
+      '',
+      'Les membres voient la teamsheet une fois publiée, sur Discord et sur le site.'
+    ]
+  },
+  {
+    id: 'shotcall', emoji: '🎙️', nom: 'Shotcall',
+    lignes: [
+      'Les **shotcallers** parlent dans le vocal **QG** : leur voix est relayée dans les vocaux des groupes et de la Réserve, où chaque groupe garde sa discussion.',
+      '',
+      '🎙️ `/relais demarrer [evenement]` · `/relais arreter` : lance ou arrête le relais (arrêt auto après 4 h)',
+      '🎙️ `/relais statut` : état du relais et du programme vocal',
+      '🎙️ `/relais deplacer evenement` : chacun dans le vocal de son groupe, bench et non placés en Réserve',
+      '🔒 `/relais auto evenement actif` : relais automatique d\'un événement',
+      '',
+      'Sièges et guerres de guilde : relais **automatique 15 min avant**, arrêt 2 h après le début.'
+    ]
+  }
+];
+
+function commandeSite() {
+  return {
+    type: 4,
+    data: {
+      flags: 64,
+      content: `🌐 **Aegis and Oath** : ${SITE}\nConnecte-toi avec Discord pour gérer ton personnage, le calendrier, le roster et les statistiques.`,
+      components: [{ type: 1, components: [{ type: 2, style: 5, label: 'Ouvrir le site', emoji: { name: '🌐' }, url: SITE }] }]
+    }
+  };
+}
+
+// publique : message posté dans le salon (le menu répond alors en privé à chacun)
+function vueAide(id, publique, statut) {
+  const r = RUBRIQUES_AIDE.find((x) => x.id === id) ?? RUBRIQUES_AIDE[0];
+  const description = [...(statut ? [statut, ''] : []), ...r.lignes].join('\n');
+  return {
+    embeds: [{
+      title: `${r.emoji} Aide Aegis and Oath · ${r.nom}`,
+      description,
+      color: COULEUR_OR,
+      footer: { text: '🔒 chef et officiers · 👑 chef · 🎙️ shotcallers et staff · 🛠️ admins du serveur' }
+    }],
+    components: [
+      {
+        type: 1,
+        components: [{
+          type: 3,
+          custom_id: publique ? 'aide:p' : 'aide:m',
+          placeholder: 'Choisir une rubrique',
+          options: RUBRIQUES_AIDE.map((x) => ({ label: x.nom, value: x.id, emoji: { name: x.emoji }, default: !publique && x.id === r.id }))
+        }]
+      },
+      { type: 1, components: [{ type: 2, style: 5, label: 'Ouvrir le site', emoji: { name: '🌐' }, url: SITE }] }
+    ],
+    allowed_mentions: { parse: [] }
+  };
+}
+
+// Rôle de la personne dans la guilde, affiché en tête de sa fiche privée
+async function statutAide(interaction, env) {
+  const guilde = await trouverGuildeServeur(env, interaction.guild_id);
+  if (!guilde) return 'ℹ️ Ce serveur n\'a pas encore de guilde : un administrateur peut la créer avec `/guilde creer`.';
+  const profil = await trouverProfil(env, idAuteur(interaction));
+  if (!profil?.personnage) return `ℹ️ Tu n'as pas encore de personnage : commence par \`/inscription\`.`;
+  const rang = profil.membre?.guilde_id === guilde.id ? profil.membre.role : null;
+  if (!rang) return `ℹ️ Tu n'es pas encore dans **${guilde.nom}** : tape \`/guilde rejoindre\`.`;
+  const titres = { chef: '👑 Chef', officier: '🔒 Officier', membre: 'Membre' };
+  const shotcaller = guilde.role_shotcaller_id && (interaction.member?.roles ?? []).includes(guilde.role_shotcaller_id);
+  return `Ton rôle dans **${guilde.nom}** : ${titres[rang] ?? 'Membre'}${shotcaller ? ' · 🎙️ Shotcaller' : ''}`;
+}
+
+async function commandeAide(interaction, env) {
+  const opt = (nom) => interaction.data.options?.find((o) => o.name === nom)?.value;
+  const rubrique = opt('rubrique') ?? 'demarrer';
+  if (opt('publier')) {
+    const guilde = await trouverGuildeServeur(env, interaction.guild_id);
+    const profil = await trouverProfil(env, idAuteur(interaction));
+    if (!guilde || !estOrganisateur(interaction, profil, guilde)) return reponse('Seuls le chef et les officiers peuvent publier la fiche dans le salon.', true);
+    return { type: 4, data: vueAide(rubrique, true, null) };
+  }
+  return { type: 4, data: { ...vueAide(rubrique, false, await statutAide(interaction, env)), flags: 64 } };
+}
+
+async function composantAide(interaction, env) {
+  const id = interaction.data.values?.[0];
+  // Fiche privée : on la met à jour ; fiche publique : réponse privée pour ne pas changer le message de tous
+  if (interaction.data.custom_id === 'aide:m') {
+    return { type: 7, data: vueAide(id, false, await statutAide(interaction, env)) };
+  }
+  return { type: 4, data: { ...vueAide(id, false, await statutAide(interaction, env)), flags: 64 } };
 }
 
 // =========================================================
