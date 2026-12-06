@@ -23,6 +23,10 @@ const ICONES_CLASSES = { Tank: '🛡️', Heal: '💚', DPS: '⚔️' };
 const FERMETURE_AVANT = 30 * 60000; // les inscriptions ferment 30 min avant le début
 const TYPES_EVENEMENT = ['Siège', 'Guerre de guilde', 'Boss', 'Donjon', 'Autre'];
 const ICONES_EVENEMENT = { 'Siège': '🏰', 'Guerre de guilde': '🚩', 'Boss': '🐉', 'Donjon': '🗝️', 'Autre': '📌' };
+// Relais vocal automatique : types concernés par défaut, démarrage 15 min avant, arrêt 2 h après le début
+const TYPES_RELAIS_AUTO = ['Siège', 'Guerre de guilde'];
+const RELAIS_AVANT = 15 * 60000;
+const RELAIS_DUREE = 2 * 3600000;
 const FUSEAU = 'Europe/Paris';
 
 // Permissions Discord qui autorisent à créer la guilde du serveur
@@ -101,7 +105,8 @@ const COMMANDES = [
           { type: 4, name: 'cp_min', description: 'CP minimum conseillé', required: false, min_value: 0, max_value: 100000 },
           { type: 4, name: 'tanks', description: 'Nombre maximum de tanks', required: false, min_value: 0, max_value: 100 },
           { type: 4, name: 'heals', description: 'Nombre maximum de heals', required: false, min_value: 0, max_value: 100 },
-          { type: 4, name: 'dps', description: 'Nombre maximum de DPS', required: false, min_value: 0, max_value: 100 }
+          { type: 4, name: 'dps', description: 'Nombre maximum de DPS', required: false, min_value: 0, max_value: 100 },
+          { type: 5, name: 'relais_auto', description: 'Relais vocal auto 15 min avant (oui par défaut pour sièges et guerres)', required: false }
         ]
       },
       { type: 1, name: 'liste', description: 'Liste les prochains événements de la guilde' },
@@ -142,6 +147,13 @@ const COMMANDES = [
       },
       { type: 1, name: 'arreter', description: 'Arrête le relais' },
       { type: 1, name: 'statut', description: 'État du relais et réglages vocaux' },
+      {
+        type: 1, name: 'auto', description: 'Active ou désactive le relais automatique d\'un événement',
+        options: [
+          { type: 3, name: 'evenement', description: "L'événement", required: true, autocomplete: true },
+          { type: 5, name: 'actif', description: 'Oui : relais 15 min avant, arrêt 2 h après le début', required: true }
+        ]
+      },
       {
         type: 1, name: 'deplacer', description: 'Envoie chaque joueur dans le vocal de son groupe (Réserve pour les autres)',
         options: [{ type: 3, name: 'evenement', description: "L'événement", required: true, autocomplete: true }]
@@ -1047,7 +1059,8 @@ async function creerEvenement(interaction, env, guilde, profil, opt) {
     cp_min: opt('cp_min'),
     tanks: opt('tanks'),
     heals: opt('heals'),
-    dps: opt('dps')
+    dps: opt('dps'),
+    relais_auto: opt('relais_auto')
   }, interaction.channel_id);
   if (resultat.erreur) return reponse(resultat.erreur, true);
   return reponse(`✅ Événement **${resultat.evenement.titre}** créé ! Les membres peuvent s'inscrire avec les boutons.`, true);
@@ -1085,6 +1098,9 @@ async function creerEtAnnoncer(env, guilde, profil, d, salonId) {
       description: description || null,
       debut: d.debut.toISOString(),
       ...champs,
+      relais_auto: d.relais_auto === undefined || d.relais_auto === null || d.relais_auto === ''
+        ? TYPES_RELAIS_AUTO.includes(d.type)
+        : d.relais_auto === true || d.relais_auto === 'true',
       createur_id: profil?.id ?? null,
       discord_channel_id: salonId
     })
@@ -1665,6 +1681,7 @@ async function contenuMessage(env, evenementId) {
     `👑 Organisé par **${organisateur}**`
   ];
   if (e.cp_min) lignesDescription.push(`⚠️ CP minimum conseillé : **${formaterNombre(e.cp_min)}**`);
+  if (e.relais_auto && !e.annule) lignesDescription.push(`🎙️ Relais vocal des shotcallers à <t:${t - RELAIS_AVANT / 1000}:t>`);
   if (e.description) lignesDescription.push('', e.description);
   const debutMs = new Date(e.debut).getTime();
   const commence = debutMs - FERMETURE_AVANT <= Date.now(); // inscriptions closes 30 min avant
@@ -2247,6 +2264,19 @@ async function commandeRelais(interaction, env, ctx) {
 
   if (sous.name === 'statut') return reponse(await statutRelais(env, guilde), true);
 
+  if (sous.name === 'auto') {
+    if (!estOrganisateur(interaction, profil, guilde)) return reponse('Réservé au chef et aux officiers.', true);
+    const evenement = await trouverEvenement(env, opt('evenement'), guilde.id);
+    if (!evenement) return reponse('Événement introuvable. Choisis-le dans la liste proposée.', true);
+    const actif = !!opt('actif');
+    await modifierEvenement(env, evenement.id, actif ? { relais_auto: true, relais_lance: false } : { relais_auto: false });
+    ctx.waitUntil(rafraichirMessage(env, evenement.id).catch(() => {}));
+    const t = Math.floor((new Date(evenement.debut).getTime() - RELAIS_AVANT) / 1000);
+    return reponse(actif
+      ? `🎙️ Relais automatique **activé** pour **${evenement.titre}** : démarrage <t:${t}:f>, arrêt 2 h après le début.`
+      : `⏹️ Relais automatique **désactivé** pour **${evenement.titre}**.`, true);
+  }
+
   if (sous.name === 'deplacer') {
     const evenement = await trouverEvenement(env, opt('evenement'), guilde.id);
     if (!evenement) return reponse('Événement introuvable. Choisis-le dans la liste proposée.', true);
@@ -2305,7 +2335,7 @@ async function statutRelais(env, guilde) {
   const r = (await supabase(env, `relais?guilde_id=eq.${guilde.id}&select=*`))[0];
   const etat = !r?.actif
     ? '⏹️ Relais arrêté'
-    : `🎙️ Relais ${r.etat === 'en_cours' ? 'en cours' : 'demandé'} depuis <t:${Math.floor(new Date(r.demarre_le).getTime() / 1000)}:R>` +
+    : `🎙️ Relais ${r.etat === 'en_cours' ? 'en cours' : 'demandé'}${r.demarre_par === 'auto' ? ' (automatique)' : ''} depuis <t:${Math.floor(new Date(r.demarre_le).getTime() / 1000)}:R>` +
       (r.arret_prevu ? ` · arrêt prévu <t:${Math.floor(new Date(r.arret_prevu).getTime() / 1000)}:R>` : '');
   return `${etat}\n${await ligneProgramme(env, guilde.id)}\n\n${resumeReglages(guilde)}`;
 }
@@ -2459,6 +2489,43 @@ async function tachesAutomatiques(env) {
     }
   } catch {
     // table relais pas encore installée
+  }
+
+  // Relais vocal : démarrage automatique 15 min avant les événements cochés « relais auto »
+  try {
+    const aLancer = await supabase(
+      env,
+      `evenements?annule=is.false&relais_auto=is.true&relais_lance=is.false&debut=lte.${iso(maintenant + RELAIS_AVANT)}` +
+        `&debut=gte.${iso(maintenant - RELAIS_DUREE)}&select=id,titre,debut,guilde_id,guildes(salon_qg_id,salons_groupes,salon_reserve_id)`
+    );
+    for (const e of aLancer) {
+      await modifierEvenement(env, e.id, { relais_lance: true });
+      const g = premier(e.guildes);
+      if (!g?.salon_qg_id || !((g.salons_groupes ?? []).some(Boolean) || g.salon_reserve_id)) {
+        rapport.push(`Relais auto ignoré (salons non réglés) : ${e.titre}`);
+        continue;
+      }
+      const fin = new Date(e.debut).getTime() + RELAIS_DUREE;
+      const actuel = (await supabase(env, `relais?guilde_id=eq.${e.guilde_id}&select=actif,arret_prevu`))[0];
+      if (actuel?.actif) {
+        // relais déjà lancé à la main : on le prolonge au besoin jusqu'à la fin prévue
+        if (actuel.arret_prevu && new Date(actuel.arret_prevu).getTime() < fin) await ecrireRelais(env, e.guilde_id, { arret_prevu: iso(fin) });
+        rapport.push(`Relais déjà actif, prolongé : ${e.titre}`);
+        continue;
+      }
+      await ecrireRelais(env, e.guilde_id, {
+        actif: true,
+        etat: 'demande',
+        demarre_par: 'auto',
+        evenement_id: e.id,
+        demarre_le: iso(maintenant),
+        arret_prevu: iso(fin),
+        message: null
+      });
+      rapport.push(`Relais démarré automatiquement : ${e.titre}`);
+    }
+  } catch {
+    // colonnes relais_auto pas encore installées (étape 30)
   }
 
   // 3. 30 min avant le début : on ferme les inscriptions et on met à jour l'annonce
