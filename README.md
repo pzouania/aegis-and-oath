@@ -1,5 +1,7 @@
 # Aegis and Oath
 
+![Licence : tous droits réservés](https://img.shields.io/badge/licence-tous%20droits%20r%C3%A9serv%C3%A9s-b8862b)
+
 Le QG de votre guilde sur Throne and Liberty : roster, classes, événements façon Raid-Helper, teamsheets, présences, statistiques et **relais vocal des shotcallers**, sur un site web et un bot Discord.
 
 🌐 **Site** : https://aegis-and-oath.pzouania.workers.dev
@@ -208,6 +210,10 @@ Conseil : régler la **région** de tous les salons vocaux sur *Rotterdam* (Modi
 - [x] **v1.0** : historique du CP, statistiques de présence, visibilité membre / staff
 - [x] **v2.0** : système shotcaller : relais vocal QG → groupes et Réserve, déplacement des joueurs selon la teamsheet, démarrage manuel et automatique (sièges, guerres de guilde)
 - [x] **v2.5** : relais vocal multiserveur (plusieurs guildes en simultané avec les mêmes bots), `/aide` et `/site`
+
+## Licence
+
+© 2026 Pierre Zouania. **Tous droits réservés.** Ce dépôt est public uniquement pour être consulté (portfolio) : toute copie, réutilisation, modification ou redistribution du code, des images ou de la documentation est interdite sans autorisation écrite. Voir [LICENSE](LICENSE).
 
 ---
 
