@@ -1,3 +1,4 @@
+// © 2026 Pierre Zouania. Tous droits réservés : copie, réutilisation et redistribution interdites sans autorisation (voir LICENSE).
 // Aegis and Oath — Worker : site + bot Discord
 // Les fichiers du dossier public/ sont servis automatiquement.
 // Ce code ne s'exécute que pour les adresses qui ne correspondent à aucun fichier.
