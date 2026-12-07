@@ -97,8 +97,11 @@ aegis-and-oath/
 │   ├── relais.js               Écoute du QG, mélange, rediffusion, suivi de la table relais
 │   ├── package.json
 │   ├── env.exemple             Modèle du fichier .env (aucun secret)
-│   ├── installer.sh            Installation : swap, dépendances, .env, service systemd
-│   └── aegis-voix.service      Service systemd (démarrage automatique de la machine)
+│   ├── installer.sh            Installation : swap, dépendances, .env, services systemd
+│   ├── aegis-voix.service      Service systemd (démarrage automatique de la machine)
+│   ├── maj-auto.sh             Mise à jour automatique depuis GitHub (jamais pendant un relais)
+│   ├── aegis-voix-maj.service  Service de mise à jour
+│   └── aegis-voix-maj.timer    Lance la mise à jour toutes les 5 minutes
 └── supabase/                   Scripts SQL, à exécuter dans l'ordre (une seule fois chacun)
     ├── v0.1-etape1-tables.sql
     ├── v0.3-etape9-guildes.sql
@@ -181,7 +184,10 @@ cd ~/aegis-and-oath/voix && bash installer.sh
 | `npm test` | Vérifie les bots, les salons et les permissions, sans démarrer de relais |
 | `sudo systemctl restart aegis-voix` | (Re)démarre le programme |
 | `journalctl -u aegis-voix -f` | Journal en direct (Ctrl+C pour quitter) |
-| `cd ~/aegis-and-oath && git pull && sudo systemctl restart aegis-voix` | Mise à jour après un commit |
+| `cd ~/aegis-and-oath && git pull && sudo systemctl restart aegis-voix` | Mise à jour manuelle (normalement inutile, voir ci-dessous) |
+| `journalctl -u aegis-voix-maj -n 20` | Historique des mises à jour automatiques |
+
+**Mise à jour automatique** : toutes les 5 minutes, `maj-auto.sh` (timer systemd `aegis-voix-maj`) récupère les nouveautés de GitHub. Si `voix/` a changé, il installe les dépendances au besoin et redémarre le programme, **uniquement quand aucun relais n'est en cours**. Les nouvelles guildes sont détectées sans redémarrage. Seul un changement du `.env` demande un `sudo systemctl restart aegis-voix`.
 
 Conseil : régler la **région** de tous les salons vocaux sur *Rotterdam* (Modifier le salon → Remplacement de région) pour limiter le délai.
 
