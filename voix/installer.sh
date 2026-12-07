@@ -23,9 +23,18 @@ fi
 # Service adapté à l'utilisateur et au dossier actuels (ubuntu sur Oracle, aegis sur Azure…)
 sed -e "s#^User=.*#User=$(whoami)#" -e "s#^WorkingDirectory=.*#WorkingDirectory=$(pwd)#" -e "s#/usr/bin/node#$(command -v node)#" \
   aegis-voix.service | sudo tee /etc/systemd/system/aegis-voix.service > /dev/null
+# Mise à jour automatique depuis GitHub (toutes les 5 min, jamais pendant un relais)
+# les droits d'exécution ne doivent pas bloquer les mises à jour (fichiers déposés via GitHub web)
+git -C .. config core.fileMode false
+sed -e "s#^User=.*#User=$(whoami)#" -e "s#^WorkingDirectory=.*#WorkingDirectory=$(pwd)#" -e "s#^ExecStart=.*#ExecStart=/bin/bash $(pwd)/maj-auto.sh#" \
+  aegis-voix-maj.service | sudo tee /etc/systemd/system/aegis-voix-maj.service > /dev/null
+sudo cp aegis-voix-maj.timer /etc/systemd/system/aegis-voix-maj.timer
+
 sudo systemctl daemon-reload
 sudo systemctl enable aegis-voix > /dev/null
+sudo systemctl enable --now aegis-voix-maj.timer > /dev/null
 echo "✅ Installé. Étapes suivantes :"
 echo "   1) nano .env           (remplir les tokens)"
 echo "   2) npm test            (vérifier bots, salons et permissions)"
 echo "   3) sudo systemctl restart aegis-voix && journalctl -u aegis-voix -f"
+echo "   Mises à jour automatiques : journalctl -u aegis-voix-maj -n 20"

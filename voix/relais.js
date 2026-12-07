@@ -14,6 +14,9 @@
 // =========================================================
 
 import { createRequire } from 'node:module';
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { Client, Events, GatewayIntentBits, Options, PermissionFlagsBits } from 'discord.js';
 import {
@@ -572,6 +575,10 @@ async function main() {
       for (const [id, rel] of relais) {
         if (!suivies.has(id)) { rel.arreter(); relais.delete(id); journal(`🏰 Guilde plus suivie : ${rel.nom}`); }
       }
+
+      // Pour la mise à jour automatique : pas de redémarrage pendant un relais
+      const actifs = [...relais.values()].filter((r) => r.actif).length;
+      try { writeFileSync(join(tmpdir(), 'aegis-voix-etat.json'), JSON.stringify({ actifs, guildes: relais.size, t: Date.now() })); } catch { /* sans importance */ }
 
       if (Date.now() - dernierePresence >= INTERVALLE_PRESENCE) {
         await signalerPresence([...relais.keys(), ...absents]);

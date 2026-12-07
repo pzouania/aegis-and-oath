@@ -1,0 +1,10 @@
+[Unit]
+Description=Aegis and Oath - mise à jour automatique du programme vocal
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/aegis-and-oath/voix
+ExecStart=/bin/bash /home/ubuntu/aegis-and-oath/voix/maj-auto.sh
