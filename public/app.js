@@ -1,3 +1,4 @@
+// © 2026 Pierre Zouania. Tous droits réservés : copie, réutilisation et redistribution interdites sans autorisation (voir LICENSE).
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
